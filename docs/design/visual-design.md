@@ -308,7 +308,7 @@ The mockups page has a "Show platform safe zones" toggle that overlays these.
 | Tabla pair | Heads at (341, 1151) and (767, 1153) for a centred player | Anchored to the hips, see section 6 |
 | Dhol | Centre (540, 1068), heads at x 292 and x 786 | Worn across the body at the waist |
 | Melody instrument | Left edge, x 40 to 230 | Tanpura standing, shehnai or sitar floating below the left arm |
-| Bol pops | Outside each drum, at (170, 1030) and (912, 1030) | Tilted 6 degrees away from centre |
+| Bol pops | Outside each drum, at (200, 1030) and (880, 1030), clear of the side rails (pop centre x between 200 and 880) | Tilted 6 degrees away from centre |
 | Judgement | Above the struck drum, y 760 to 850 | Never over the face |
 | Floor art | y 1480 to 1900 | Near lotuses, kolam, kohbar pond; allowed to be covered |
 

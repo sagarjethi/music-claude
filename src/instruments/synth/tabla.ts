@@ -17,6 +17,10 @@ import { noiseBuffer } from "./noise";
 const RATIOS = [1, 2, 3, 4, 5] as const;
 // Decay times are T60: the time to fall 60 dB.
 const SILENT = 0.001;
+// Output gain staging: a full-velocity Dha (na + ge together) peaks near 0.4,
+// below the mixer limiter's -6 dB threshold, so single strokes pass untouched
+// and only stacked strokes are limited.
+const HEADROOM = 0.45;
 
 interface DayanStroke {
   /** Relative amplitude of partials 1..5. */
@@ -66,7 +70,7 @@ const DAYAN: Record<string, DayanStroke> = {
 function envelope(ctx: BaseAudioContext, out: AudioNode, t: number, level: number, decay: number, attack = 0.002): GainNode {
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(0, t);
-  gain.gain.linearRampToValueAtTime(Math.max(level, SILENT), t + attack);
+  gain.gain.linearRampToValueAtTime(Math.max(level * HEADROOM, SILENT), t + attack);
   gain.gain.exponentialRampToValueAtTime(SILENT, t + attack + decay);
   gain.gain.setValueAtTime(0, t + attack + decay);
   gain.connect(out);
@@ -91,8 +95,15 @@ function noiseBurst(
   filter.Q.value = q;
   const env = envelope(ctx, out, t, level, len, 0.001);
   src.connect(filter).connect(env);
-  // Random offset into the noise so repeated strokes are not identical.
-  src.start(t, Math.random() * 0.5, len + 0.01);
+  // Start each burst at a different point in the noise so repeated strokes are
+  // not identical, but derive it from the strike time so renders are reproducible.
+  src.start(t, noiseOffset(t, freq), len + 0.01);
+}
+
+/** A deterministic offset in [0, 0.5) s into the shared noise buffer. */
+function noiseOffset(t: number, freq: number): number {
+  const x = Math.sin(t * 12.9898 + freq * 78.233) * 43758.5453;
+  return (x - Math.floor(x)) * 0.5;
 }
 
 function partial(

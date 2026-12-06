@@ -5,11 +5,14 @@ const REVERB_SEND = 0.25;
 
 /**
  * Master signal path:
- *   layer buses -> sum -> (dry + reverb send) -> limiter -> safety clip -> master -> destination and recordTap
+ *   layer buses -> sum -> (dry + reverb send) -> limiter -> trim -> safety clip -> master -> destination and recordTap
  * The limiter is a DynamicsCompressor at threshold -6 dB, ratio 20, attack 3 ms.
- * Its 3 ms attack lets the first milliseconds of a hard transient through, so a
- * waveshaper after it is the identity below 0.7 and bends smoothly to a ceiling
- * of 0.98: the output never clips, whatever the players stack up.
+ * Chromium's compressor adds about +3.4 dB of automatic makeup gain; the trim
+ * takes it back out, so material below the threshold leaves at the level it
+ * came in. The 3 ms attack lets the first milliseconds of a stacked transient
+ * through, so the safety clip after the trim is the identity up to 0.7 and
+ * bends smoothly towards a 0.98 ceiling for inputs up to 2.0 (and stays at the
+ * ceiling beyond): the output never clips.
  */
 export class Mixer {
   readonly master: AudioNode;
@@ -18,7 +21,8 @@ export class Mixer {
   private readonly ctx: BaseAudioContext;
   private readonly buses = new Map<Layer, GainNode>();
   private readonly send: GainNode;
-  private readonly limiter: DynamicsCompressorNode;
+  /** Exposed read-only for inspection; do not reconnect it. */
+  readonly limiter: DynamicsCompressorNode;
   private convolver: ConvolverNode | null = null;
 
   constructor(ctx: BaseAudioContext) {
@@ -43,9 +47,14 @@ export class Mixer {
     this.send.gain.value = 0;
     sum.connect(this.send);
 
+    const trim = new GainNode(ctx, { gain: Math.pow(10, MAKEUP_TRIM_DB / 20) });
+    // A WaveShaper only shapes inputs in [-1, 1]; scale down into it and back up
+    // so the curve covers inputs in [-2, 2].
+    const clipIn = new GainNode(ctx, { gain: 1 / CLIP_RANGE });
     const clip = new WaveShaperNode(ctx, { curve: safetyCurve(), oversample: "4x" });
+    const clipOut = new GainNode(ctx, { gain: CLIP_RANGE });
     const master = ctx.createGain();
-    this.limiter.connect(clip).connect(master);
+    this.limiter.connect(trim).connect(clipIn).connect(clip).connect(clipOut).connect(master);
     master.connect(ctx.destination);
     this.master = master;
 
@@ -80,19 +89,26 @@ export class Mixer {
   }
 }
 
+/** Cancels the automatic makeup gain of Chromium's DynamicsCompressor at these settings. */
+const MAKEUP_TRIM_DB = -3.4;
+const CLIP_RANGE = 2;
 const KNEE = 0.7;
 const CEILING = 0.98;
 
-/** Identity up to KNEE, then a tanh shoulder that approaches CEILING. */
+/**
+ * Curve over the scaled input u in [-1, 1], i.e. x = u * CLIP_RANGE: identity
+ * up to KNEE, then a tanh shoulder approaching CEILING; divided by CLIP_RANGE
+ * because the output gain multiplies it back.
+ */
 function safetyCurve(): Float32Array<ArrayBuffer> {
-  const n = 4097;
+  const n = 8193;
   const curve = new Float32Array(n);
   const room = CEILING - KNEE;
   for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 2 - 1;
+    const x = ((i / (n - 1)) * 2 - 1) * CLIP_RANGE;
     const a = Math.abs(x);
     const y = a <= KNEE ? a : KNEE + room * Math.tanh((a - KNEE) / room);
-    curve[i] = Math.sign(x) * y;
+    curve[i] = (Math.sign(x) * y) / CLIP_RANGE;
   }
   return curve;
 }

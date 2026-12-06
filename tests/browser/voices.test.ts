@@ -14,8 +14,10 @@ async function renderStroke(stroke: string, seconds = 2): Promise<Float32Array> 
 test("tabla na renders non-silent audio that decays within 1.5 s", async () => {
   const ctx = new OfflineAudioContext(1, 44100 * 2, 44100);
   createTablaVoice(277.18).play(ctx, ctx.destination, 0, "na", 1);
-  const buf = await ctx.startRendering(); const d = buf.getChannelData(0);
-  expect(peak(d, 0, 0.1)).toBeGreaterThan(0.1); expect(peak(d, 1.5, 2)).toBeLessThan(0.01);
+  const buf = await ctx.startRendering();
+  const d = buf.getChannelData(0);
+  expect(peak(d, 0, 0.1)).toBeGreaterThan(0.1);
+  expect(peak(d, 1.5, 2)).toBeLessThan(0.01);
 });
 
 test("tin rings longer than na", async () => {

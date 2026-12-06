@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { bolToStrokes } from "../../src/instruments/bols";
+import { TIRAKITA, bolToStrokes } from "../../src/instruments/bols";
 
 test("Dha is na + ge", () => expect(bolToStrokes("Dha").sort()).toEqual(["ge", "na"]));
 test("Dhin is tin + ge", () => expect(bolToStrokes("Dhin").sort()).toEqual(["ge", "tin"]));
@@ -15,4 +15,8 @@ test("baya bols", () => {
   expect(bolToStrokes("Ka")).toEqual(["ke"]);
 });
 test("rest is silent", () => expect(bolToStrokes("-")).toEqual([]));
-test("Tirakita sounds its lead slap", () => expect(bolToStrokes("Tirakita")).toEqual(["te"]));
+test("Tirakita is a phrase, not a simultaneous stroke", () => {
+  expect(() => bolToStrokes("Tirakita")).toThrow(RangeError);
+  expect(() => bolToStrokes("Tirakita")).toThrow("Tirakita is a phrase; expand it to te,te,ke,te sixteenths");
+});
+test("TIRAKITA expands to te te ke te", () => expect(TIRAKITA).toEqual(["te", "te", "ke", "te"]));

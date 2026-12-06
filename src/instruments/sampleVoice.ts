@@ -32,7 +32,7 @@ export function createSampleVoice(id: string, files: Record<string, string>): Vo
     play(ctx, out, time, stroke, velocity) {
       const buffer = buffers.get(stroke);
       if (!buffer) {
-        warnOnce(stroke, stroke in files ? "sample not loaded" : "no sample file");
+        warnOnce(stroke, Object.hasOwn(files, stroke) ? "sample not loaded" : "no sample file");
         return;
       }
       const gain = velocityGain(velocity);

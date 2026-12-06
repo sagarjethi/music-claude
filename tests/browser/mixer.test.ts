@@ -4,6 +4,39 @@ import { bolToStrokes } from "../../src/instruments/bols";
 import { createTablaVoice } from "../../src/instruments/synth/tabla";
 import { peak } from "./audioHelpers";
 
+// Chromium's compressor starts with its detector unsettled and squashes the
+// first ~100 ms after it is created, so these strokes land after that.
+const SETTLED = 0.3;
+
+async function renderDha(count: number, throughMixer: boolean): Promise<Float32Array> {
+  const ctx = new OfflineAudioContext(1, 44100 * 1.5, 44100);
+  const out = throughMixer ? new Mixer(ctx).bus("rhythm") : ctx.destination;
+  const tabla = createTablaVoice(277.18);
+  for (let i = 0; i < count; i++) {
+    for (const s of bolToStrokes("Dha")) tabla.play(ctx, out, SETTLED, s, 1);
+  }
+  return (await ctx.startRendering()).getChannelData(0);
+}
+
+test("a single full-velocity Dha passes the master path nearly unchanged", async () => {
+  const dry = peak(await renderDha(1, false), 0, 1.5);
+  const mixed = peak(await renderDha(1, true), 0, 1.5);
+  expect(Math.abs(mixed - dry) / dry).toBeLessThan(0.02);
+});
+
+test("8 stacked Dha stay below the 0.98 ceiling", async () => {
+  const d = await renderDha(8, true);
+  expect(peak(d, SETTLED, SETTLED + 0.1)).toBeGreaterThan(0.5);
+  expect(peak(d, 0, 1.5)).toBeLessThan(0.98);
+});
+
+test("limiter is a DynamicsCompressor at -6 dB, 20:1, 3 ms attack", () => {
+  const { limiter } = new Mixer(new OfflineAudioContext(1, 128, 44100));
+  expect(limiter.threshold.value).toBe(-6);
+  expect(limiter.ratio.value).toBe(20);
+  expect(limiter.attack.value).toBeCloseTo(0.003, 6);
+});
+
 test("mixer limiter keeps 8 simultaneous strokes below 1.0", async () => {
   const ctx = new OfflineAudioContext(1, 44100 * 2, 44100);
   const mixer = new Mixer(ctx);

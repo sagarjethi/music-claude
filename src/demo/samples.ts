@@ -30,6 +30,9 @@ export interface PlayOptions {
    */
   group?: string;
   source?: Source;
+  /** Pitch bend: playback rate glides from `rate` to `rateTo` over `glideS` seconds (the baya's palm-pressed "ghe"). */
+  rateTo?: number;
+  glideS?: number;
 }
 
 interface Note { src: AudioBufferSourceNode; amp: GainNode; t: number; end: number; source: Source }
@@ -77,6 +80,10 @@ export class SamplePlayer {
     const src = new AudioBufferSourceNode(this.ctx, { buffer, playbackRate: rate });
     const amp = new GainNode(this.ctx, { gain });
     src.connect(amp).connect(out);
+    if (opts.rateTo !== undefined) {
+      src.playbackRate.setValueAtTime(rate, t);
+      src.playbackRate.exponentialRampToValueAtTime(opts.rateTo, t + (opts.glideS ?? 0.3));
+    }
     src.start(t);
     if (opts.maxDur !== undefined) {
       amp.gain.setValueAtTime(gain, t + opts.maxDur * 0.8);

@@ -174,10 +174,33 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   };
   /** Each drum head is a choke group: a new stroke damps the one still ringing, as a hand does. */
   const BAYA_STROKES = new Set(["ge", "ke"]);
+  /**
+   * The baya's fundamental (about 95 Hz) is below what laptop and phone speakers reproduce. Its own
+   * harmonics (190, 285 Hz) let the ear rebuild the missing bass, so the baya runs through a bass
+   * exciter: the low band is saturated and only the new overtones are mixed back in.
+   */
+  const bayaOut = (dest: AudioNode): AudioNode => {
+    const input = ctx.createGain();
+    input.connect(dest);
+    const band = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 160 });
+    const drive = new GainNode(ctx, { gain: 6 });
+    const curve = new Float32Array(1024).map((_, i) => Math.tanh(((i / 1023) * 2 - 1) * 2.5));
+    const shaper = new WaveShaperNode(ctx, { curve, oversample: "2x" });
+    const keep = new BiquadFilterNode(ctx, { type: "highpass", frequency: 170, Q: 0.7 });
+    const level = new GainNode(ctx, { gain: 0.32 });
+    input.connect(band).connect(drive).connect(shaper).connect(keep).connect(level).connect(dest);
+    return input;
+  };
+  const bayaBus = { player: bayaOut(mixer.bus("player")), backing: bayaOut(mixer.bus("rhythm")) };
   const playTabla = (stroke: string, t: number, v: number, source: Source) => {
     const out = mixer.bus(source === "player" ? "player" : "rhythm");
-    const group = BAYA_STROKES.has(stroke) ? "baya" : "dayan";
-    if (!player.play(out, `tabla:${stroke}`, t, velocityGain(v) * 1.1, { group, source })) tablaSynth.play(ctx, out, t, stroke, v);
+    const isBaya = BAYA_STROKES.has(stroke);
+    const dest = isBaya ? bayaBus[source] : out;
+    // Ge glides up like a palm pressing the baya skin; louder strokes press further.
+    const glide = stroke === "ge" ? { rate: 0.97, rateTo: 1.06 + v * 0.08, glideS: 0.32 } : {};
+    if (!player.play(dest, `tabla:${stroke}`, t, velocityGain(v) * (isBaya ? 1.35 : 1.1), { group: isBaya ? "baya" : "dayan", source, ...glide })) {
+      tablaSynth.play(ctx, out, t, stroke, v);
+    }
   };
   const dhol = (head: "bass" | "treble", t: number, v: number, source: Source) => {
     const out = mixer.bus(source === "player" ? "player" : "rhythm");

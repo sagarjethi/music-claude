@@ -55,13 +55,18 @@ export function playManjira(ctx: BaseAudioContext, out: AudioNode, t: number, ve
 }
 
 /** Bhupali scale degrees (Sa Re Ga Pa Dha) as ratios of Sa. */
-const BHUPALI = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2];
+export const BHUPALI = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3, 2];
 const PHRASES = [[0, 1, 2, 3], [5, 4, 3, 2], [2, 3, 4, 5], [3, 2, 1, 0]];
 let phrase = 0;
 
+/** The next four-note Bhupali phrase, as scale degrees into BHUPALI. Phrases rotate so repeats sound composed, not looped. */
+export function nextPhrase(): number[] {
+  return PHRASES[phrase++ % PHRASES.length]!;
+}
+
 /** Shehnai: a reedy double-reed tone with vibrato, playing a short Bhupali phrase. */
 export function playShehnaiPhrase(ctx: BaseAudioContext, out: AudioNode, t: number, saHz: number, step: number): void {
-  const notes = PHRASES[phrase++ % PHRASES.length]!;
+  const notes = nextPhrase();
   notes.forEach((deg, i) => {
     const start = t + i * step;
     const f = saHz * (BHUPALI[deg] ?? 1);

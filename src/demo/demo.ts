@@ -5,7 +5,7 @@ import { createTablaVoice } from "../instruments/synth/tabla";
 import { createTanpuraVoice, type TanpuraVoice } from "../instruments/synth/tanpura";
 import { bolToStrokes, type Bol } from "../instruments/bols";
 import { loadArt, zoneAt, type Art } from "./art";
-import { playDhol, playManjira, playShehnaiPhrase } from "./voices";
+import { BHUPALI, nextPhrase, playDhol, playManjira, playShehnaiPhrase } from "./voices";
 import { loadSamples, playSample } from "./samples";
 import { showRecordSheet, type Submit } from "./recordSheet";
 import { velocityGain } from "../instruments/voice";
@@ -50,6 +50,20 @@ interface Petal { x: number; y: number; vx: number; vy: number; rot: number; vr:
 
 const MANJIRA = { x: 930, y: 905, r: 120 };
 
+type MelodyInst = "shehnai" | "sitar" | "piano";
+const MELODY_DEVA: Record<MelodyInst, string> = { shehnai: "शहनाई", sitar: "सितार", piano: "पियानो" };
+/** Recorded melody notes and their measured or named root pitch (see public/samples/LICENSES.md). */
+const MELODY_SAMPLES: { inst: MelodyInst; key: string; url: string; root: number; gain: number }[] = [
+  { inst: "shehnai", key: "shehnai:note", url: "/samples/shehnai/note.mp3", root: 658, gain: 0.55 },
+  { inst: "sitar", key: "sitar:low", url: "/samples/sitar/note_low.mp3", root: 271, gain: 0.9 },
+  { inst: "sitar", key: "sitar:G4", url: "/samples/sitar/G4.mp3", root: 401, gain: 0.9 },
+  { inst: "piano", key: "piano:C4", url: "/samples/piano/C4.mp3", root: 261.63, gain: 0.7 },
+  { inst: "piano", key: "piano:Ds4", url: "/samples/piano/Ds4.mp3", root: 311.13, gain: 0.7 },
+  { inst: "piano", key: "piano:Fs4", url: "/samples/piano/Fs4.mp3", root: 369.99, gain: 0.7 },
+  { inst: "piano", key: "piano:A4", url: "/samples/piano/A4.mp3", root: 440, gain: 0.7 },
+  { inst: "piano", key: "piano:C5", url: "/samples/piano/C5.mp3", root: 523.25, gain: 0.7 },
+];
+
 /** Play-along chart: one target per beat following the teentaal theka (Dha = baya, Dhin/Tin = dayan centre, Ta = dayan rim). */
 const B = "zone-baya-open", C = "zone-dayan-center", R = "zone-dayan-rim";
 const CHART_ZONES = [B, C, C, B, B, C, C, B, B, C, C, R, R, C, C, B];
@@ -82,6 +96,7 @@ export async function mountDemo(root: HTMLElement): Promise<void> {
         <button id="go" class="at-btn" style="font-size:24px;padding:16px 46px;background:${GOLD};color:#140B2E">Start with camera</button>
         <div style="margin-top:12px"><button id="touch" class="at-btn">No camera? Play with touch</button></div>
         <p style="opacity:.65;font-size:14px;margin-top:18px">Your camera stays on your device. Nothing is uploaded unless you choose to submit a reel.</p>
+        <p style="opacity:.55;font-size:12px"><a href="/samples/LICENSES.md" style="color:inherit">Sound credits</a> · <a href="/gallery" style="color:inherit">Gallery</a></p>
         <p id="err" style="color:#FF6B6B"></p>
       </div>
     </div>
@@ -93,7 +108,7 @@ export async function mountDemo(root: HTMLElement): Promise<void> {
       <button class="at-btn" id="tanpura" aria-pressed="false">Tanpura</button>
       <button class="at-btn" id="theka" aria-pressed="false">Theka</button>
       <button class="at-btn" id="playalong" aria-pressed="false">Play-along</button>
-      <button class="at-btn" id="shehnai" aria-pressed="false">Shehnai</button>
+      <button class="at-btn" id="melody" aria-pressed="false">Melody: Off</button>
       <button class="at-btn at-rec" id="rec">● Record</button>
     </div>
     </div>`;
@@ -137,7 +152,23 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     ...Object.fromEntries(["na", "tin", "tun", "te", "ge", "ke"].map((k) => [`tabla:${k}`, `/samples/tabla/${k}.mp3`])),
     "dhol:bass": "/samples/dhol/bass.mp3", "dhol:treble": "/samples/dhol/treble.mp3",
     "manjira:ching": "/samples/manjira/ching.mp3",
+    ...Object.fromEntries(MELODY_SAMPLES.map((m) => [m.key, m.url])),
   });
+  /** One melody note at `hz`: the recorded note with the nearest root, pitch-shifted; synthesis if none loaded. */
+  const melodyNote = (inst: MelodyInst, hz: number, t: number, dur: number): boolean => {
+    const options = MELODY_SAMPLES.filter((m) => m.inst === inst && bank.has(m.key));
+    if (!options.length) return false;
+    const best = options.reduce((a, b) => (Math.abs(Math.log2(hz / b.root)) < Math.abs(Math.log2(hz / a.root)) ? b : a));
+    return playSample(ctx, mixer.bus("melody"), bank, best.key, t, best.gain, hz / best.root, dur);
+  };
+  /** A four-note Raag Bhupali phrase on the chosen instrument, in tune with the tabla's Sa. */
+  const playPhrase = (inst: MelodyInst, t: number, step: number) => {
+    const degrees = nextPhrase();
+    const octave = inst === "shehnai" ? 2 : 1;
+    let ok = true;
+    degrees.forEach((d, i) => { ok = melodyNote(inst, KEY * octave * (BHUPALI[d] ?? 1), t + i * step, inst === "piano" ? step * 2.2 : step * 1.15) && ok; });
+    if (!ok && inst === "shehnai") playShehnaiPhrase(ctx, mixer.bus("melody"), t, KEY, step);
+  };
   const tabla = {
     play: (_c: BaseAudioContext, out: AudioNode, t: number, stroke: string, v: number) => {
       if (!playSample(ctx, out, bank, `tabla:${stroke}`, t, velocityGain(v) * 1.1)) tablaSynth.play(ctx, out, t, stroke, v);
@@ -201,7 +232,10 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   const SHEHNAI: Placed = { art: shehnaiArt, x: SHEHNAI_BOX.x, y: SHEHNAI_BOX.y, s: SHEHNAI_BOX.w / shehnaiArt.w };
 
   let mode: Mode = "tabla";
-  let theka = false, shehnaiOn = false;
+  let theka = false;
+  let melody: MelodyInst | null = null;
+  /** The shehnai art plays the selected melody instrument, or the shehnai when melody is off. */
+  const tapInst = (): MelodyInst => melody ?? "shehnai";
   const main = (): Placed => (mode === "tabla" ? TABLA : DHOL);
   const flash = new Map<string, number>();
   const ripples: Ripple[] = [];
@@ -270,14 +304,21 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     chart = Array.from({ length: 16 * CHART_CYCLES }, (_, i) => ({ t: first + i * BEAT, zone: CHART_ZONES[(firstBeat + i) % 16]!, result: null }));
     streak = 0; bestStreak = 0; result = null;
   });
-  toggle("#shehnai", (v) => { shehnaiOn = v; if (v) wake(); });
+  const melodyBtn = root.querySelector<HTMLButtonElement>("#melody")!;
+  melodyBtn.onclick = () => {
+    const order: (MelodyInst | null)[] = [null, "shehnai", "sitar", "piano"];
+    melody = order[(order.indexOf(melody) + 1) % order.length] ?? null;
+    melodyBtn.textContent = `Melody: ${melody ? melody[0]!.toUpperCase() + melody.slice(1) : "Off"}`;
+    melodyBtn.setAttribute("aria-pressed", String(melody !== null));
+    if (melody) wake();
+  };
   toggle("#tanpura", (v) => { setDrone(v); if (v) wake(); });
 
   // Backing: theka on the active drum, shehnai phrase on every Sam.
   let nextBeat = Infinity;
   setInterval(() => {
     if (!clockOn()) return;
-    const idle = ctx.currentTime - lastPlayed > IDLE_S && !theka && !shehnaiOn && !chart && !drone;
+    const idle = ctx.currentTime - lastPlayed > IDLE_S && !theka && !melody && !chart && !drone;
     if (idle) { start = Infinity; nextBeat = Infinity; return; }
     while (nextBeat < ctx.currentTime + 0.3) {
       const t = nextBeat;
@@ -289,7 +330,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
           dhol(mixer.bus("rhythm"), t, beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", beat === 0 ? 0.8 : 0.5);
         }
       }
-      if (beat === 0 && shehnaiOn) { playShehnaiPhrase(ctx, mixer.bus("melody"), t, KEY, BEAT); lastShehnai = t; }
+      if ((beat === 0 || beat === 8) && melody) { playPhrase(melody, t, BEAT); lastShehnai = t; }
       if (beat === 0 && cycle !== lastSamCycle) { lastSamCycle = cycle; setTimeout(() => (samFlash = performance.now()), Math.max(0, (t - ctx.currentTime) * 1000)); }
       nextBeat += BEAT;
     }
@@ -391,9 +432,10 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     if (x > sb.x && x < sb.x + sb.w && y > sb.y && y < sb.y + sb.h) {
       if (now - lastShehnai < BEAT * 4) return;
       const t = when();
-      playShehnaiPhrase(ctx, mixer.bus("melody"), t, KEY, BEAT / 2);
+      playPhrase(tapInst(), t, BEAT / 2);
       lastShehnai = t;
-      pops.push({ x: sb.x + sb.w * 0.6, y: sb.y - 30, t0: performance.now(), text: "Shehnai", sub: "शहनाई", color: GOLD });
+      const inst = tapInst();
+      pops.push({ x: sb.x + sb.w * 0.4, y: sb.y - 30, t0: performance.now(), text: inst[0]!.toUpperCase() + inst.slice(1), sub: MELODY_DEVA[inst], color: GOLD });
       return;
     }
     // Drum skins.
@@ -791,8 +833,11 @@ function drawResult(g: CanvasRenderingContext2D, r: Result, k: number): void {
   g.restore();
 }
 
-/** Uploads a reel to the public gallery. Set once the gallery client exists; null hides the submit form. */
-const submitToGallery: Submit | null = null;
+/** Uploads a reel to the public gallery, only when the player presses Submit and ticks consent. */
+const submitToGallery: Submit = async (blob, meta, onProgress) => {
+  const { submitRecording } = await import("../gallery/client");
+  return submitRecording(blob, meta, onProgress);
+};
 
 /** "#RRGGBB" plus alpha to an rgba() string. */
 function hexA(hex: string, a: number): string {

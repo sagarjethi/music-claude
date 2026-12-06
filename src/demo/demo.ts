@@ -96,7 +96,7 @@ export async function mountDemo(root: HTMLElement): Promise<void> {
         <button id="go" class="at-btn" style="font-size:24px;padding:16px 46px;background:${GOLD};color:#140B2E">Start with camera</button>
         <div style="margin-top:12px"><button id="touch" class="at-btn">No camera? Play with touch</button></div>
         <p style="opacity:.65;font-size:14px;margin-top:18px">Your camera stays on your device. Nothing is uploaded unless you choose to submit a reel.</p>
-        <p style="opacity:.55;font-size:12px"><a href="/samples/LICENSES.md" style="color:inherit">Sound credits</a> · <a href="/gallery" style="color:inherit">Gallery</a></p>
+        <p style="opacity:.55;font-size:12px"><a href="/credits.html" style="color:inherit">Sound credits</a> · <a href="/gallery" style="color:inherit">Gallery</a></p>
         <p id="err" style="color:#FF6B6B"></p>
       </div>
     </div>

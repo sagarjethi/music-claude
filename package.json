@@ -2,6 +2,7 @@
   "name": "airtaal",
   "private": true,
   "version": "0.1.0",
+  "description": "Jam on Indian instruments in the air with your webcam and record a reel to post.",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 540" width="820" height="540">
   <title>AirTaal dhol</title>
-  <desc>Barrel drum drawn in the multi-view convention of Indian folk painting so both heads face the player. Zones: #dhol-zone-dagga (bass, left) and #dhol-zone-tilli (treble, right).</desc>
+  <desc>Barrel drum drawn in the multi-view convention of Indian folk painting so both heads face the player. Zones: #zone-dhol-bass (bass, left) and #zone-dhol-treble (treble, right).</desc>
   <defs>
     <linearGradient id="dh-wood" x1="0" x2="0" y1="0" y2="1">
       <stop offset="0" stop-color="#4A1A0A"/><stop offset=".22" stop-color="#C8642A"/>
@@ -40,13 +40,13 @@
     <g id="dhol-head-dagga">
       <ellipse cx="150" cy="240" rx="86" ry="136" fill="#B9862E" stroke="#140B2E" stroke-width="4"/>
       <ellipse cx="150" cy="240" rx="78" ry="127" fill="none" stroke="#6A4410" stroke-width="3.5" stroke-dasharray="10 7"/>
-      <path id="dhol-zone-dagga" data-bol="Dha" data-stroke="bass" d="M84,240a66,112 0 1,0 132,0a66,112 0 1,0 -132,0Z" fill="url(#dh-skin)" stroke="#140B2E" stroke-width="2.5"/>
+      <path id="zone-dhol-bass" data-bol="Dha" data-stroke="bass" d="M84,240a66,112 0 1,0 132,0a66,112 0 1,0 -132,0Z" fill="url(#dh-skin)" stroke="#140B2E" stroke-width="2.5"/>
       <ellipse cx="150" cy="240" rx="26" ry="46" fill="#B99560" opacity=".55"/>
     </g>
     <g id="dhol-head-tilli">
       <ellipse cx="670" cy="240" rx="72" ry="118" fill="#B9862E" stroke="#140B2E" stroke-width="4"/>
       <ellipse cx="670" cy="240" rx="65" ry="110" fill="none" stroke="#6A4410" stroke-width="3.5" stroke-dasharray="10 7"/>
-      <path id="dhol-zone-tilli" data-bol="Na" data-stroke="treble" d="M616,240a54,96 0 1,0 108,0a54,96 0 1,0 -108,0Z" fill="url(#dh-skin)" stroke="#140B2E" stroke-width="2.5"/>
+      <path id="zone-dhol-treble" data-bol="Na" data-stroke="treble" d="M616,240a54,96 0 1,0 108,0a54,96 0 1,0 -108,0Z" fill="url(#dh-skin)" stroke="#140B2E" stroke-width="2.5"/>
     </g>
   </g>
 </svg>

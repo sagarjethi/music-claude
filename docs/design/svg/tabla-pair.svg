@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 500" width="900" height="500">
   <title>AirTaal tabla pair - baya (left) and dayan (right)</title>
-  <desc>Each drum is a self-contained group with its own local origin. Hit zones are single paths (ids *-zone-*) usable as Path2D / THREE.Shape. Lathe profiles for 3D meshes are in #tabla-lathe-profiles.</desc>
+  <desc>Each drum is a self-contained group with its own local origin. Hit zones are single paths (ids zone-*) usable as Path2D / THREE.Shape. Lathe profiles for 3D meshes are in #tabla-lathe-profiles.</desc>
   <defs>
     <linearGradient id="tb-wood" x1="0" x2="1" y1="0" y2="0">
       <stop offset="0" stop-color="#5A2410"/><stop offset=".22" stop-color="#B55A26"/>
@@ -54,8 +54,8 @@
       <ellipse cx="220" cy="124" rx="173" ry="98" fill="none" stroke="#7A5524" stroke-width="3.5" stroke-dasharray="10 7"/>
       <ellipse id="baya-kinar" cx="220" cy="124" rx="164" ry="91" fill="#E8D2A2" stroke="#140B2E" stroke-width="3"/>
       <g id="baya-zones">
-        <path id="baya-zone-maidan" data-bol="Ge" data-stroke="open" fill-rule="evenodd" d="M80,124a140,77 0 1,0 280,0a140,77 0 1,0 -280,0ZM184,112a64,35 0 1,0 128,0a64,35 0 1,0 -128,0Z" fill="url(#tb-skin)" stroke="#140B2E" stroke-width="2.5"/>
-        <path id="baya-zone-syahi" data-bol="Ke" data-stroke="damped" d="M184,112a64,35 0 1,0 128,0a64,35 0 1,0 -128,0Z" fill="url(#tb-syahi)" stroke="#140B2E" stroke-width="2.5"/>
+        <path id="zone-baya-open" data-bol="Ge" data-stroke="open" fill-rule="evenodd" d="M80,124a140,77 0 1,0 280,0a140,77 0 1,0 -280,0ZM184,112a64,35 0 1,0 128,0a64,35 0 1,0 -128,0Z" fill="url(#tb-skin)" stroke="#140B2E" stroke-width="2.5"/>
+        <path id="zone-baya-syahi" data-bol="Ke" data-stroke="damped" d="M184,112a64,35 0 1,0 128,0a64,35 0 1,0 -128,0Z" fill="url(#tb-syahi)" stroke="#140B2E" stroke-width="2.5"/>
       </g>
       <ellipse cx="248" cy="112" rx="46" ry="25" fill="none" stroke="#4A3A7A" stroke-width="2"/>
       <ellipse cx="248" cy="112" rx="28" ry="15" fill="none" stroke="#4A3A7A" stroke-width="1.5"/>
@@ -89,9 +89,9 @@
       <ellipse id="dayan-gajra" cx="190" cy="110" rx="148" ry="88" fill="#CDA868" stroke="#140B2E" stroke-width="4"/>
       <ellipse cx="190" cy="110" rx="141" ry="82" fill="none" stroke="#7A5524" stroke-width="3.5" stroke-dasharray="10 7"/>
       <g id="dayan-zones">
-        <path id="dayan-zone-kinar" data-bol="Na" data-stroke="open" fill-rule="evenodd" d="M57,110a133,75 0 1,0 266,0a133,75 0 1,0 -266,0ZM92,110a98,54 0 1,0 196,0a98,54 0 1,0 -196,0Z" fill="#E8D2A2" stroke="#140B2E" stroke-width="2.5"/>
-        <path id="dayan-zone-sur" data-bol="Tin" data-stroke="open" fill-rule="evenodd" d="M92,110a98,54 0 1,0 196,0a98,54 0 1,0 -196,0ZM136,110a54,30 0 1,0 108,0a54,30 0 1,0 -108,0Z" fill="url(#tb-skin)" stroke="#140B2E" stroke-width="2.5"/>
-        <path id="dayan-zone-syahi" data-bol="Te" data-stroke="damped" d="M136,110a54,30 0 1,0 108,0a54,30 0 1,0 -108,0Z" fill="url(#tb-syahi)" stroke="#140B2E" stroke-width="2.5"/>
+        <path id="zone-dayan-rim" data-bol="Na" data-stroke="open" fill-rule="evenodd" d="M57,110a133,75 0 1,0 266,0a133,75 0 1,0 -266,0ZM92,110a98,54 0 1,0 196,0a98,54 0 1,0 -196,0Z" fill="#E8D2A2" stroke="#140B2E" stroke-width="2.5"/>
+        <path id="zone-dayan-center" data-bol="Tin" data-stroke="open" fill-rule="evenodd" d="M92,110a98,54 0 1,0 196,0a98,54 0 1,0 -196,0ZM136,110a54,30 0 1,0 108,0a54,30 0 1,0 -108,0Z" fill="url(#tb-skin)" stroke="#140B2E" stroke-width="2.5"/>
+        <path id="zone-dayan-syahi" data-bol="Te" data-stroke="damped" d="M136,110a54,30 0 1,0 108,0a54,30 0 1,0 -108,0Z" fill="url(#tb-syahi)" stroke="#140B2E" stroke-width="2.5"/>
       </g>
       <ellipse cx="190" cy="110" rx="38" ry="21" fill="none" stroke="#4A3A7A" stroke-width="2"/>
       <ellipse cx="190" cy="110" rx="22" ry="12" fill="none" stroke="#4A3A7A" stroke-width="1.5"/>

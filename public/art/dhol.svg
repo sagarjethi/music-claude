@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 540" width="820" height="540">
+  <title>AirTaal dhol</title>
+  <desc>Barrel drum drawn in the multi-view convention of Indian folk painting so both heads face the player. Zones: #zone-dhol-bass (bass, left) and #zone-dhol-treble (treble, right).</desc>
+  <defs>
+    <linearGradient id="dh-wood" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#4A1A0A"/><stop offset=".22" stop-color="#C8642A"/>
+      <stop offset=".5" stop-color="#9A4218"/><stop offset="1" stop-color="#3A1206"/>
+    </linearGradient>
+    <linearGradient id="dh-band" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#8A5A00"/><stop offset=".25" stop-color="#FFD35A"/><stop offset="1" stop-color="#9A6400"/>
+    </linearGradient>
+    <radialGradient id="dh-skin" cx=".4" cy=".36" r=".8">
+      <stop offset="0" stop-color="#FFF8E6"/><stop offset=".7" stop-color="#F1DDB4"/><stop offset="1" stop-color="#CDAE78"/>
+    </radialGradient>
+    <clipPath id="dh-barrel-clip"><path d="M150,112C300,84 520,98 670,128L670,352C520,382 300,396 150,368Z"/></clipPath>
+  </defs>
+  <g id="dhol" data-anchor="hipCentre" data-origin="410 240">
+    <ellipse id="dhol-shadow" cx="410" cy="430" rx="300" ry="24" fill="#140B2E" opacity=".35"/>
+    <g id="dhol-strap" fill="none" stroke-linecap="round">
+      <path d="M176,118C236,-6 584,-6 644,128" stroke="#140B2E" stroke-width="32"/>
+      <path d="M176,118C236,-6 584,-6 644,128" stroke="#D81B72" stroke-width="24"/>
+      <path d="M176,118C236,-6 584,-6 644,128" stroke="#F2B544" stroke-width="10" stroke-dasharray="3 13"/>
+    </g>
+    <g id="dhol-keyline" fill="#F2B544" stroke="#F2B544" stroke-width="12" stroke-linejoin="round">
+      <path d="M150,112C300,84 520,98 670,128L670,352C520,382 300,396 150,368Z"/>
+      <ellipse cx="150" cy="240" rx="86" ry="136"/><ellipse cx="670" cy="240" rx="72" ry="118"/>
+    </g>
+    <g id="dhol-barrel">
+      <path d="M150,112C300,84 520,98 670,128L670,352C520,382 300,396 150,368Z" fill="url(#dh-wood)" stroke="#140B2E" stroke-width="4" stroke-linejoin="round"/>
+      <g clip-path="url(#dh-barrel-clip)">
+        <rect x="360" y="80" width="116" height="330" fill="url(#dh-band)"/>
+        <path d="M360,80v330M476,80v330" stroke="#140B2E" stroke-width="3"/>
+        <path d="M418,112l30,40l-30,40l-30,-40ZM418,200l30,40l-30,40l-30,-40ZM418,288l30,40l-30,40l-30,-40Z" fill="#D81B72" stroke="#140B2E" stroke-width="3"/>
+        <circle cx="418" cy="152" r="8" fill="#F7EBD3"/><circle cx="418" cy="240" r="8" fill="#F7EBD3"/><circle cx="418" cy="328" r="8" fill="#F7EBD3"/>
+        <g id="dhol-ropes" fill="none"><path d="M236,106L598,194M236,194L598,106M236,150L598,238M236,238L598,150M236,194L598,282M236,282L598,194M236,238L598,326M236,326L598,238M236,282L598,370M236,370L598,282M236,326L598,414M236,414L598,326M236,370L598,458M236,458L598,370" stroke="#140B2E" stroke-width="8"/><path d="M236,106L598,194M236,194L598,106M236,150L598,238M236,238L598,150M236,194L598,282M236,282L598,194M236,238L598,326M236,326L598,238M236,282L598,370M236,370L598,282M236,326L598,414M236,414L598,326M236,370L598,458M236,458L598,370" stroke="#EAD7A6" stroke-width="4"/></g>
+      </g>
+    </g>
+    <g id="dhol-tassels"><path d="M110,392v62" stroke="#140B2E" stroke-width="3" fill="none"/><circle cx="110" cy="462" r="14" fill="#D81B72" stroke="#140B2E" stroke-width="3"/><path d="M101,474l-4,24M110,476v26M119,474l4,24" stroke="#FFC21A" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M150,392v84" stroke="#140B2E" stroke-width="3" fill="none"/><circle cx="150" cy="484" r="14" fill="#FFC21A" stroke="#140B2E" stroke-width="3"/><path d="M141,496l-4,24M150,498v26M159,496l4,24" stroke="#2BB673" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M190,392v58" stroke="#140B2E" stroke-width="3" fill="none"/><circle cx="190" cy="458" r="14" fill="#2BB673" stroke="#140B2E" stroke-width="3"/><path d="M181,470l-4,24M190,472v26M199,470l4,24" stroke="#D81B72" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M640,380v56" stroke="#140B2E" stroke-width="3" fill="none"/><circle cx="640" cy="444" r="14" fill="#FFC21A" stroke="#140B2E" stroke-width="3"/><path d="M631,456l-4,24M640,458v26M649,456l4,24" stroke="#D81B72" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M676,380v80" stroke="#140B2E" stroke-width="3" fill="none"/><circle cx="676" cy="468" r="14" fill="#D81B72" stroke="#140B2E" stroke-width="3"/><path d="M667,480l-4,24M676,482v26M685,480l4,24" stroke="#2BB673" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M712,380v60" stroke="#140B2E" stroke-width="3" fill="none"/><circle cx="712" cy="448" r="14" fill="#2BB673" stroke="#140B2E" stroke-width="3"/><path d="M703,460l-4,24M712,462v26M721,460l4,24" stroke="#FFC21A" stroke-width="5" stroke-linecap="round" fill="none"/></g>
+    <g id="dhol-head-dagga">
+      <ellipse cx="150" cy="240" rx="86" ry="136" fill="#B9862E" stroke="#140B2E" stroke-width="4"/>
+      <ellipse cx="150" cy="240" rx="78" ry="127" fill="none" stroke="#6A4410" stroke-width="3.5" stroke-dasharray="10 7"/>
+      <path id="zone-dhol-bass" data-bol="Dha" data-stroke="bass" d="M84,240a66,112 0 1,0 132,0a66,112 0 1,0 -132,0Z" fill="url(#dh-skin)" stroke="#140B2E" stroke-width="2.5"/>
+      <ellipse cx="150" cy="240" rx="26" ry="46" fill="#B99560" opacity=".55"/>
+    </g>
+    <g id="dhol-head-tilli">
+      <ellipse cx="670" cy="240" rx="72" ry="118" fill="#B9862E" stroke="#140B2E" stroke-width="4"/>
+      <ellipse cx="670" cy="240" rx="65" ry="110" fill="none" stroke="#6A4410" stroke-width="3.5" stroke-dasharray="10 7"/>
+      <path id="zone-dhol-treble" data-bol="Na" data-stroke="treble" d="M616,240a54,96 0 1,0 108,0a54,96 0 1,0 -108,0Z" fill="url(#dh-skin)" stroke="#140B2E" stroke-width="2.5"/>
+    </g>
+  </g>
+</svg>

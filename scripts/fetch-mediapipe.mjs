@@ -12,6 +12,7 @@ const base = "https://storage.googleapis.com/mediapipe-models";
 const models = [
   [`${base}/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task`, "pose_landmarker_lite.task"],
   [`${base}/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task`, "hand_landmarker.task"],
+  [`${base}/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite`, "selfie_segmenter.tflite"],
 ];
 
 mkdirSync(outDir, { recursive: true });

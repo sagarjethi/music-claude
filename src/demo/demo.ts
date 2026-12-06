@@ -1,184 +1,715 @@
-import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+import { FilesetResolver, HandLandmarker, ImageSegmenter, type ImageSegmenterResult } from "@mediapipe/tasks-vision";
 import { Mixer } from "../engine/mixer";
-import { TALAS, nextSixteenthTime, posAt, sixteenthDur } from "../engine/tala";
-import { Scheduler } from "../engine/scheduler";
+import { TALAS, nextSixteenthTime, nextVibhagTime, posAt, sixteenthDur } from "../engine/tala";
 import { createTablaVoice } from "../instruments/synth/tabla";
-import { createTanpuraVoice } from "../instruments/synth/tanpura";
+import { createTanpuraVoice, type TanpuraVoice } from "../instruments/synth/tanpura";
 import { bolToStrokes, type Bol } from "../instruments/bols";
+import { loadArt, zoneAt, type Art } from "./art";
+import { playDhol, playManjira, playShehnaiPhrase } from "./voices";
 
 const W = 1080, H = 1920, BPM = 90, KEY = 277.18;
 const TALA = TALAS.teentaal;
+const BEAT = sixteenthDur(BPM) * 4;
 const THEKA: Bol[] = ["Dha", "Dhin", "Dhin", "Dha", "Dha", "Dhin", "Dhin", "Dha", "Dha", "Tin", "Tin", "Ta", "Ta", "Dhin", "Dhin", "Dha"];
-const DEVA: Record<string, string> = { na: "ना", tin: "तिन", ge: "गे", Dha: "धा", Dhin: "धिं", Tin: "तिन", Ta: "ता" };
+const GOLD = "#F2B544", SAFFRON = "#FF8C2A", CREAM = "#FFF3D6", LOTUS = "#FF6FA0";
 
-interface Drum { id: string; x: number; y: number; r: number; color: string; strokeFor: (dx: number, dy: number) => string }
-const DRUMS: Drum[] = [
-  { id: "baya", x: W * 0.3, y: H * 0.78, r: 190, color: "#7a3b12", strokeFor: () => "ge" },
-  { id: "dayan", x: W * 0.7, y: H * 0.78, r: 150, color: "#c98a3a", strokeFor: (dx, dy) => (Math.hypot(dx, dy) < 70 ? "tin" : "na") },
-];
-interface Fx { x: number; y: number; t0: number; text: string; color: string }
+type Mode = "tabla" | "dhol";
+
+/** What each hit zone plays, with its on-screen label (Latin and Devanagari). */
+const ZONE_SOUND: Record<string, { label: string; deva: string; color: string }> = {
+  "zone-baya-open": { label: "Ge", deva: "गे", color: SAFFRON },
+  "zone-baya-syahi": { label: "Ke", deva: "के", color: "#B58CFF" },
+  "zone-dayan-rim": { label: "Na", deva: "ना", color: GOLD },
+  "zone-dayan-center": { label: "Tin", deva: "तिन", color: "#FFE08A" },
+  "zone-dayan-syahi": { label: "Tun", deva: "तुन", color: "#9FD4FF" },
+  "zone-dhol-bass": { label: "Dagga", deva: "डग्गा", color: SAFFRON },
+  "zone-dhol-treble": { label: "Tilli", deva: "तिल्ली", color: GOLD },
+};
+const ZONE_STROKE: Record<string, string> = {
+  "zone-baya-open": "ge", "zone-baya-syahi": "ke", "zone-dayan-rim": "na", "zone-dayan-center": "tin", "zone-dayan-syahi": "tun",
+};
+/** Label anchor points in each SVG's own coordinates. */
+const ZONE_LABEL_AT: Record<string, [number, number]> = {
+  "zone-baya-open": [244, 228], "zone-baya-syahi": [272, 152],
+  "zone-dayan-rim": [706, 214], "zone-dayan-center": [630, 166], "zone-dayan-syahi": [706, 166],
+  "zone-dhol-bass": [150, 240], "zone-dhol-treble": [670, 240],
+};
+
+/** An artwork placed on the 1080x1920 stage. */
+interface Placed { art: Art; x: number; y: number; s: number }
+const toLocal = (p: Placed, x: number, y: number) => ({ x: (x - p.x) / p.s, y: (y - p.y) / p.s });
+
+interface Ripple { p: Placed; zone: string; lx: number; ly: number; t0: number; color: string }
+interface Pop { x: number; y: number; t0: number; text: string; sub: string; color: string }
+interface Petal { x: number; y: number; vx: number; vy: number; rot: number; vr: number; life: number; size: number; color: string }
+
+const MANJIRA = { x: 930, y: 905, r: 120 };
+
+/** Play-along chart: one target per beat following the teentaal theka (Dha = baya, Dhin/Tin = dayan centre, Ta = dayan rim). */
+const B = "zone-baya-open", C = "zone-dayan-center", R = "zone-dayan-rim";
+const CHART_ZONES = [B, C, C, B, B, C, C, B, B, C, C, R, R, C, C, B];
+const CHART_CYCLES = 2;
+const PERFECT = 0.07, GOOD = 0.14, CUE_LEAD = 1.6;
+type Judgment = "perfect" | "good" | "miss";
+interface ChartNote { t: number; zone: string; result: Judgment | null }
+interface Result { grade: string; acc: number; best: number; perfect: number; good: number; miss: number; t0: number }
+const JUDGE_STYLE: Record<Judgment, { text: string; sub: string; color: string }> = {
+  perfect: { text: "Perfect", sub: "शाबाश", color: "#FFE08A" },
+  good: { text: "Good", sub: "अच्छा", color: "#9FD4FF" },
+  miss: { text: "Miss", sub: "चूक", color: "#FF7A8A" },
+};
+const SHEHNAI_BOX = { x: 740, y: 470, w: 290, h: 118 };
+/** The clean niche the player stands in. */
+const NICHE = { x: 220, y: 470, w: 640, h: 760 };
 
 export async function mountDemo(root: HTMLElement): Promise<void> {
   root.innerHTML = `
-    <div id="start" style="position:fixed;inset:0;display:grid;place-items:center;background:radial-gradient(#2a1240,#0a0614);color:#f7e7c4;font-family:system-ui;text-align:center">
-      <div><h1 style="font-size:64px;margin:0;color:#ffb347">AirTaal</h1>
-      <p>Play tabla in the air. Strike the drums with your hands.</p>
-      <button id="go" style="font-size:28px;padding:16px 40px;border-radius:40px;border:0;background:#ffb347;cursor:pointer">Start</button>
-      <p style="opacity:.7;font-size:14px">Your camera stays on your device. Nothing is uploaded.</p><p id="err" style="color:#ff6b6b"></p></div></div>
-    <canvas id="c" width="${W}" height="${H}" style="height:100vh;display:block;margin:auto;background:#0a0614"></canvas>
-    <div style="position:fixed;bottom:20px;left:50%;transform:translateX(-50%);display:flex;gap:12px">
-      <button id="theka" style="font-size:18px;padding:10px 20px;border-radius:30px">Theka on/off</button>
-      <button id="rec" style="font-size:18px;padding:10px 20px;border-radius:30px;background:#e63946;color:#fff;border:0">● Record</button>
+    <style>
+      .at-btn{font:600 16px/1 system-ui;padding:12px 18px;border-radius:999px;border:1.5px solid ${GOLD};background:rgba(20,11,46,.78);color:${CREAM};cursor:pointer;backdrop-filter:blur(6px)}
+      .at-btn[aria-pressed=true]{background:${GOLD};color:#140B2E}
+      .at-rec{background:#D62839;border-color:#D62839;color:#fff}
+    </style>
+    <div id="start" style="position:fixed;inset:0;z-index:2;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 35%,#2B1A5E,#0B0618 70%);color:${CREAM};font-family:system-ui;text-align:center;padding:24px">
+      <div style="max-width:520px">
+        <div style="font-size:15px;letter-spacing:.3em;color:${GOLD}">ताल · RHYTHM IN THE AIR</div>
+        <h1 style="font-size:76px;margin:.15em 0;color:${GOLD};font-family:Georgia,serif">AirTaal</h1>
+        <p style="font-size:19px;line-height:1.5;opacity:.9">Step into a Pichwai lotus night and play the tabla, dhol and manjira with your hands. Flick a fingertip down onto a drum skin.</p>
+        <button id="go" class="at-btn" style="font-size:24px;padding:16px 46px;background:${GOLD};color:#140B2E">Start with camera</button>
+        <div style="margin-top:12px"><button id="touch" class="at-btn">No camera? Play with touch</button></div>
+        <p style="opacity:.65;font-size:14px;margin-top:18px">Your camera stays on your device. Nothing is uploaded.</p>
+        <p id="err" style="color:#FF6B6B"></p>
+      </div>
+    </div>
+    <div style="height:100vh;display:flex;flex-direction:column;background:#0B0618">
+    <canvas id="c" width="${W}" height="${H}" style="flex:1;min-height:0;width:100%;object-fit:contain;display:block"></canvas>
+    <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:10px">
+      <button class="at-btn" data-mode="tabla" aria-pressed="true">Tabla</button>
+      <button class="at-btn" data-mode="dhol" aria-pressed="false">Dhol</button>
+      <button class="at-btn" id="tanpura" aria-pressed="false">Tanpura</button>
+      <button class="at-btn" id="theka" aria-pressed="false">Theka</button>
+      <button class="at-btn" id="playalong" aria-pressed="false">Play-along</button>
+      <button class="at-btn" id="shehnai" aria-pressed="false">Shehnai</button>
+      <button class="at-btn at-rec" id="rec">● Record</button>
+    </div>
     </div>`;
   const canvas = root.querySelector<HTMLCanvasElement>("#c")!;
-  const g = canvas.getContext("2d")!;
-  root.querySelector<HTMLButtonElement>("#go")!.onclick = async () => {
+  const begin = async (btn: HTMLButtonElement, useCamera: boolean) => {
+    btn.disabled = true;
     try {
-      await run(root, canvas, g);
+      await run(root, canvas, useCamera);
       root.querySelector<HTMLDivElement>("#start")!.remove();
-    } catch (e) {
-      root.querySelector("#err")!.textContent = `Could not start: ${(e as Error).message}`;
+    } catch (err) {
+      btn.disabled = false;
+      const msg = err instanceof DOMException && err.name === "NotAllowedError"
+        ? "Camera access was blocked. Allow the camera in your browser and press Start again."
+        : `Could not start: ${(err as Error).message}`;
+      root.querySelector("#err")!.textContent = msg;
     }
   };
+  const go = root.querySelector<HTMLButtonElement>("#go")!;
+  const touch = root.querySelector<HTMLButtonElement>("#touch")!;
+  go.onclick = () => void begin(go, true);
+  touch.onclick = () => void begin(touch, false);
 }
 
-async function run(root: HTMLElement, canvas: HTMLCanvasElement, g: CanvasRenderingContext2D): Promise<void> {
+/** getUserMedia can wait forever when a browser blocks the prompt; give up after a while. */
+function openCamera(): Promise<MediaStream> {
+  return Promise.race([
+    navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false }),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("the camera did not respond. Try again, or play with touch.")), 20_000)),
+  ]);
+}
+
+async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: boolean): Promise<void> {
+  const g = canvas.getContext("2d")!;
   const ctx = new AudioContext();
   await ctx.resume();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void ctx.resume(); });
   const mixer = new Mixer(ctx);
   const tabla = createTablaVoice(KEY);
-  createTanpuraVoice(KEY).start(ctx, mixer.bus("drone"), ctx.currentTime + 0.1);
-  const start = ctx.currentTime + 0.2;
 
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720, facingMode: "user" } });
+  const [backdrop, tablaArt, dholArt, tanpuraArt, shehnaiArt, stream] = await Promise.all([
+    loadArt("/art/backdrop-baithak.svg"), loadArt("/art/tabla-pair.svg"), loadArt("/art/dhol.svg"),
+    loadArt("/art/tanpura.svg"), loadArt("/art/shehnai.svg"),
+    useCamera ? openCamera() : Promise.resolve(null),
+  ]);
   const video = document.createElement("video");
-  video.srcObject = stream; video.muted = true; video.playsInline = true;
-  await video.play();
+  let hands: HandLandmarker | null = null;
+  let segmenter: ImageSegmenter | null = null;
+  if (stream) {
+    video.srcObject = stream; video.muted = true; video.playsInline = true;
+    await video.play();
+    const fileset = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
+    hands = await HandLandmarker.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: "/mediapipe/hand_landmarker.task", delegate: "GPU" },
+      runningMode: "VIDEO", numHands: 2,
+    });
+    segmenter = await ImageSegmenter.createFromOptions(fileset, {
+      baseOptions: { modelAssetPath: "/mediapipe/selfie_segmenter.tflite", delegate: "GPU" },
+      runningMode: "VIDEO", outputConfidenceMasks: true, outputCategoryMask: false,
+    }).catch(() => null);
+  }
 
-  const fileset = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
-  const hands = await HandLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: "/mediapipe/hand_landmarker.task", delegate: "GPU" },
-    runningMode: "VIDEO", numHands: 2,
+  // Silence until the player plays: only their own strokes make sound by default. The first hit starts
+  // the clock (that hit is Sam, beat 1). Backing parts (tanpura, theka, shehnai) are opt-in buttons.
+  // After IDLE_S without playing or backing, the clock resets so the next hit is Sam again.
+  const IDLE_S = 10;
+  let start = Infinity;
+  let drone: TanpuraVoice | null = null;
+  let droneStart = Infinity;
+  let lastPlayed = -Infinity;
+  const clockOn = () => Number.isFinite(start);
+  /** Wakes the clock and drone; returns true when this call started the clock. */
+  const wake = (): boolean => {
+    const now = ctx.currentTime;
+    lastPlayed = now;
+    const fresh = !clockOn();
+    if (fresh) { start = now; nextBeat = now + BEAT; lastSamCycle = 0; samFlash = performance.now(); }
+    return fresh;
+  };
+  const setDrone = (on: boolean) => {
+    if (on && !drone) { drone = createTanpuraVoice(KEY); droneStart = ctx.currentTime + 0.05; drone.start(ctx, mixer.bus("drone"), droneStart); }
+    if (!on && drone) { drone.stop(ctx.currentTime + 0.1); drone = null; droneStart = Infinity; }
+  };
+
+  // Stage placement.
+  const TABLA: Placed = { art: tablaArt, x: 36, y: 1080, s: 1.12 };
+  const DHOL: Placed = { art: dholArt, x: 48, y: 1030, s: 1.2 };
+  const TANPURA: Placed = { art: tanpuraArt, x: 4, y: 470, s: 0.8 };
+  const SHEHNAI: Placed = { art: shehnaiArt, x: SHEHNAI_BOX.x, y: SHEHNAI_BOX.y, s: SHEHNAI_BOX.w / shehnaiArt.w };
+
+  let mode: Mode = "tabla";
+  let theka = false, shehnaiOn = false;
+  const main = (): Placed => (mode === "tabla" ? TABLA : DHOL);
+  const flash = new Map<string, number>();
+  const ripples: Ripple[] = [];
+  const pops: Pop[] = [];
+  const petals: Petal[] = [];
+  let lastManjira = -9, lastShehnai = -9, lastSamCycle = -1, samFlash = -9;
+
+  // Play-along state. Camera hits arrive later than the motion that made them, so they are judged earlier.
+  const latency = stream ? 0.09 : 0.02;
+  let chart: ChartNote[] | null = null;
+  let streak = 0, bestStreak = 0;
+  let result: Result | null = null;
+  const judge = (j: Judgment) => {
+    streak = j === "miss" ? 0 : streak + 1;
+    bestStreak = Math.max(bestStreak, streak);
+    const st = JUDGE_STYLE[j];
+    pops.push({ x: W / 2, y: 990, t0: performance.now(), text: streak > 2 && j !== "miss" ? `${st.text} x${streak}` : st.text, sub: st.sub, color: st.color });
+  };
+  const judgeHit = (zone: string, now: number) => {
+    if (!chart) return;
+    const hitT = now - latency;
+    let best: ChartNote | null = null;
+    for (const n of chart) {
+      if (n.result || n.zone !== zone || Math.abs(n.t - hitT) > GOOD) continue;
+      if (!best || Math.abs(n.t - hitT) < Math.abs(best.t - hitT)) best = n;
+    }
+    if (!best) return;
+    best.result = Math.abs(best.t - hitT) <= PERFECT ? "perfect" : "good";
+    judge(best.result);
+  };
+  const finishChart = (notes: ChartNote[]) => {
+    const count = (j: Judgment) => notes.filter((n) => n.result === j).length;
+    const perfect = count("perfect"), good = count("good"), miss = count("miss");
+    const acc = (perfect + 0.5 * good) / notes.length;
+    const grade = acc >= 0.95 ? "S" : acc >= 0.85 ? "A" : acc >= 0.7 ? "B" : "C";
+    result = { grade, acc, best: bestStreak, perfect, good, miss, t0: performance.now() };
+    chart = null;
+    paBtn.setAttribute("aria-pressed", "false");
+  };
+
+  // Buttons.
+  const modeBtns = [...root.querySelectorAll<HTMLButtonElement>("[data-mode]")];
+  modeBtns.forEach((b) => (b.onclick = () => {
+    mode = b.dataset.mode as Mode;
+    modeBtns.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
+  }));
+  const toggle = (id: string, set: (v: boolean) => void) => {
+    const b = root.querySelector<HTMLButtonElement>(id)!;
+    b.onclick = () => { const v = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(v)); set(v); };
+  };
+  toggle("#theka", (v) => { theka = v; if (v) wake(); });
+  const thekaBtn = root.querySelector<HTMLButtonElement>("#theka")!;
+  const paBtn = root.querySelector<HTMLButtonElement>("#playalong")!;
+  toggle("#playalong", (on) => {
+    if (!on) { chart = null; return; }
+    mode = "tabla";
+    modeBtns.forEach((o) => o.setAttribute("aria-pressed", String(o.dataset.mode === "tabla")));
+    theka = true; thekaBtn.setAttribute("aria-pressed", "true");
+    wake();
+    // Starts at the next section at least 2.5 s away; each target follows the theka at its place in the cycle.
+    const first = nextVibhagTime(ctx.currentTime + 2.5, start, BPM, TALA);
+    const firstBeat = posAt(first, start, BPM, TALA).beat;
+    chart = Array.from({ length: 16 * CHART_CYCLES }, (_, i) => ({ t: first + i * BEAT, zone: CHART_ZONES[(firstBeat + i) % 16]!, result: null }));
+    streak = 0; bestStreak = 0; result = null;
   });
+  toggle("#shehnai", (v) => { shehnaiOn = v; if (v) wake(); });
+  toggle("#tanpura", (v) => { setDrone(v); if (v) wake(); });
 
-  const fx: Fx[] = [];
-  const hits = new Map<string, number>();
-  let theka = false;
-  const sched = new Scheduler(() => ctx.currentTime);
-  sched.start();
-  const d = sixteenthDur(BPM);
-  // Backing theka: one bol per beat, scheduled a cycle at a time.
-  let nextBeat = start;
+  // Backing: theka on the active drum, shehnai phrase on every Sam.
+  let nextBeat = Infinity;
   setInterval(() => {
+    if (!clockOn()) return;
+    const idle = ctx.currentTime - lastPlayed > IDLE_S && !theka && !shehnaiOn && !chart && !drone;
+    if (idle) { start = Infinity; nextBeat = Infinity; return; }
     while (nextBeat < ctx.currentTime + 0.3) {
       const t = nextBeat;
-      const beat = posAt(t, start, BPM, TALA).beat;
-      if (theka) for (const s of bolToStrokes(THEKA[beat] ?? "-")) tabla.play(ctx, mixer.bus("rhythm"), t, s, beat === 0 ? 0.8 : 0.5);
-      nextBeat += d * 4;
+      const { beat, cycle } = posAt(t, start, BPM, TALA);
+      if (theka) {
+        if (mode === "tabla") {
+          for (const s of bolToStrokes(THEKA[beat] ?? "-")) tabla.play(ctx, mixer.bus("rhythm"), t, s, beat === 0 ? 0.75 : 0.45);
+        } else {
+          playDhol(ctx, mixer.bus("rhythm"), t, beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", beat === 0 ? 0.8 : 0.5);
+        }
+      }
+      if (beat === 0 && shehnaiOn) { playShehnaiPhrase(ctx, mixer.bus("melody"), t, KEY, BEAT); lastShehnai = t; }
+      if (beat === 0 && cycle !== lastSamCycle) { lastSamCycle = cycle; setTimeout(() => (samFlash = performance.now()), Math.max(0, (t - ctx.currentTime) * 1000)); }
+      nextBeat += BEAT;
     }
   }, 50);
-  root.querySelector<HTMLButtonElement>("#theka")!.onclick = () => { theka = !theka; };
 
-  // Recording: canvas + mixed audio into one clip.
+  // Recording: the canvas plus the mixed audio, as one clip.
   let rec: MediaRecorder | null = null;
+  let recStarted = 0;
   const recBtn = root.querySelector<HTMLButtonElement>("#rec")!;
+  if (typeof MediaRecorder === "undefined") { recBtn.disabled = true; recBtn.title = "Recording is not supported in this browser"; }
   recBtn.onclick = () => {
     if (rec) { rec.stop(); return; }
     const out = canvas.captureStream(30);
     mixer.recordTap?.stream.getAudioTracks().forEach((tr) => out.addTrack(tr));
-    const mime = ["video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+    const mime = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm"].find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
     const chunks: Blob[] = [];
-    rec = new MediaRecorder(out, mime ? { mimeType: mime } : undefined);
-    rec.ondataavailable = (e) => chunks.push(e.data);
-    rec.onstop = () => {
+    const r = new MediaRecorder(out, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
+    r.ondataavailable = (e) => chunks.push(e.data);
+    r.onstop = () => {
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob(chunks, { type: rec?.mimeType }));
-      a.download = `airtaal.${mime.includes("mp4") ? "mp4" : "webm"}`;
-      a.click(); rec = null; recBtn.textContent = "● Record";
+      a.href = URL.createObjectURL(new Blob(chunks, { type: r.mimeType }));
+      a.download = `airtaal.${r.mimeType.includes("mp4") ? "mp4" : "webm"}`;
+      a.click();
+      rec = null; recBtn.textContent = "● Record";
     };
-    rec.start(); recBtn.textContent = "■ Stop";
-    setTimeout(() => rec?.state === "recording" && rec.stop(), 30000);
+    r.start(250); rec = r; recStarted = performance.now(); recBtn.textContent = "■ Stop";
+    setTimeout(() => { if (r.state === "recording") r.stop(); }, 30_000);
   };
 
-  const prev = new Map<number, { x: number; y: number; t: number }>();
+  // Camera placement: the person stands centred, feet below the frame, hands reaching the drums.
+  const cam = { s: 1, x: 0, y: 0, w: 0, h: 0 };
+  const layoutCamera = () => {
+    const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+    cam.s = W / (0.8 * vw);
+    cam.w = vw * cam.s; cam.h = vh * cam.s;
+    cam.x = (W - cam.w) / 2; cam.y = 1660 - cam.h;
+  };
+  layoutCamera();
+  const toStage = (nx: number, ny: number) => ({ x: cam.x + (1 - nx) * cam.w, y: cam.y + ny * cam.h });
+
+  // Person cut-out: camera frame masked by the segmenter's person confidence.
+  const person = document.createElement("canvas");
+  const pg = person.getContext("2d")!;
+  const maskCanvas = document.createElement("canvas");
+  const mg = maskCanvas.getContext("2d")!;
+  let maskData: ImageData | null = null;
+  const onSeg = (res: ImageSegmenterResult) => {
+    const masks = res.confidenceMasks;
+    const m = masks?.[masks.length - 1];
+    if (!m) return;
+    if (maskCanvas.width !== m.width || maskCanvas.height !== m.height) {
+      maskCanvas.width = m.width; maskCanvas.height = m.height;
+      maskData = mg.createImageData(m.width, m.height);
+    }
+    const conf = m.getAsFloat32Array();
+    const d = maskData!.data;
+    for (let i = 0; i < conf.length; i++) {
+      const a = Math.min(1, Math.max(0, ((conf[i] ?? 0) - 0.35) / 0.3));
+      const k = i * 4;
+      d[k] = 255; d[k + 1] = 255; d[k + 2] = 255; d[k + 3] = a * 255;
+    }
+    mg.putImageData(maskData!, 0, 0);
+  };
+
+  let lastAnyHit = -1e9;
   const strike = (x: number, y: number, vel: number) => {
-    for (const drum of DRUMS) {
-      const dx = x - drum.x, dy = y - drum.y;
-      if (Math.hypot(dx, dy) > drum.r + 30) continue;
-      const last = hits.get(drum.id) ?? 0;
-      if (ctx.currentTime - last < 0.12) return;
-      hits.set(drum.id, ctx.currentTime);
-      const stroke = drum.strokeFor(dx, dy);
-      const t = nextSixteenthTime(ctx.currentTime, start, BPM);
-      tabla.play(ctx, mixer.bus("player"), t, stroke, Math.min(1, vel));
-      fx.push({ x: drum.x, y: drum.y, t0: performance.now(), text: `${stroke.toUpperCase()}  ${DEVA[stroke] ?? ""}`, color: drum.id === "dayan" ? "#ffd166" : "#ff8c42" });
+    const now = ctx.currentTime;
+    lastAnyHit = performance.now();
+    /** The first hit plays at once and becomes Sam; later hits snap to the beat grid. */
+    const when = (): number => (wake() ? now : nextSixteenthTime(now, start, BPM));
+    // Manjira.
+    if (Math.hypot(x - MANJIRA.x, y - MANJIRA.y) < MANJIRA.r) {
+      if (now - lastManjira < 0.15) return;
+      lastManjira = now;
+      playManjira(ctx, mixer.bus("player"), when(), Math.min(1, vel));
+      pops.push({ x: MANJIRA.x, y: MANJIRA.y - 150, t0: performance.now(), text: "Ching", sub: "चिंग", color: CREAM });
+      burst(MANJIRA.x, MANJIRA.y, 10, GOLD);
       return;
     }
+    // Shehnai.
+    const sb = SHEHNAI_BOX;
+    if (x > sb.x && x < sb.x + sb.w && y > sb.y && y < sb.y + sb.h) {
+      if (now - lastShehnai < BEAT * 4) return;
+      const t = when();
+      playShehnaiPhrase(ctx, mixer.bus("melody"), t, KEY, BEAT / 2);
+      lastShehnai = t;
+      pops.push({ x: sb.x + sb.w * 0.6, y: sb.y - 30, t0: performance.now(), text: "Shehnai", sub: "शहनाई", color: GOLD });
+      return;
+    }
+    // Drum skins.
+    const p = main();
+    const l = toLocal(p, x, y);
+    const z = zoneAt(p.art, l.x, l.y);
+    if (!z) return;
+    if (now - (flash.get(z.id) ?? -9) < 0.11) return;
+    flash.set(z.id, now);
+    // In play-along the stroke sounds at once so timing feels exact; in free jam it snaps to the beat.
+    const snapped = when();
+    const t = chart ? now : snapped;
+    const v = Math.min(1, Math.max(0.35, vel));
+    judgeHit(z.id, now);
+    if (mode === "tabla") tabla.play(ctx, mixer.bus("player"), t, ZONE_STROKE[z.id] ?? "na", v);
+    else playDhol(ctx, mixer.bus("player"), t, z.id === "zone-dhol-bass" ? "bass" : "treble", v);
+    const info = ZONE_SOUND[z.id];
+    const color = info?.color ?? GOLD;
+    ripples.push({ p, zone: z.id, lx: l.x, ly: l.y, t0: performance.now(), color });
+    const at = ZONE_LABEL_AT[z.id] ?? [l.x, l.y];
+    pops.push({ x: p.x + at[0] * p.s, y: p.y + at[1] * p.s - 150, t0: performance.now(), text: info?.label ?? "", sub: info?.deva ?? "", color });
+    burst(x, y, 6, LOTUS);
+  };
+
+  const burst = (x: number, y: number, n: number, color: string) => {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 200 + Math.random() * 380;
+      petals.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 260, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 8, life: 1, size: 14 + Math.random() * 16, color });
+    }
+  };
+
+  // Touch and mouse play: tap a drum skin, the manjira or the shehnai.
+  canvas.addEventListener("pointerdown", (e) => {
+    const r = canvas.getBoundingClientRect();
+    const scale = Math.min(r.width / W, r.height / H);
+    const x = (e.clientX - r.left - (r.width - W * scale) / 2) / scale;
+    const y = (e.clientY - r.top - (r.height - H * scale) / 2) / scale;
+    strike(x, y, 0.8);
+  });
+
+  // Ambient fireflies over the pond.
+  const flies = Array.from({ length: 40 }, () => ({ x: Math.random() * W, y: 500 + Math.random() * 1300, p: Math.random() * 6, s: 0.4 + Math.random() }));
+
+  const prev = new Map<number, { x: number; y: number; t: number }>();
+  const trails = new Map<number, { x: number; y: number }[]>();
+  let lastT = performance.now();
+
+  const drawPlaced = (p: Placed, bounce = 0) => {
+    const w = p.art.w * p.s, h = p.art.h * p.s;
+    const k = 1 + bounce;
+    g.drawImage(p.art.img, p.x + (w - w * k) / 2, p.y + (h - h * k), w * k, h * k);
   };
 
   const frame = () => {
     const now = performance.now();
-    const res = video.readyState >= 2 ? hands.detectForVideo(video, now) : null;
-    // Background: mirrored camera, cover-fit into 9:16, with warm vignette.
-    const s = Math.max(W / video.videoWidth, H / video.videoHeight);
-    const vw = video.videoWidth * s, vh = video.videoHeight * s;
-    g.save(); g.translate(W, 0); g.scale(-1, 1);
-    g.drawImage(video, (W - vw) / 2, (H - vh) / 2, vw, vh); g.restore();
-    const vg = g.createRadialGradient(W / 2, H / 2, H * 0.2, W / 2, H / 2, H * 0.75);
-    vg.addColorStop(0, "rgba(20,5,30,0)"); vg.addColorStop(1, "rgba(40,8,50,0.85)");
-    g.fillStyle = vg; g.fillRect(0, 0, W, H);
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (video.videoWidth && cam.w !== video.videoWidth * cam.s) layoutCamera();
+    const ready = stream !== null && video.readyState >= 2;
+    const handRes = ready && hands ? hands.detectForVideo(video, now) : null;
+    if (ready && segmenter) segmenter.segmentForVideo(video, now, onSeg);
 
-    // Tala ring: 16 beats, Sam (X) and Khali (O), playhead.
-    const pos = posAt(Math.max(ctx.currentTime, start), start, BPM, TALA);
-    const cx = W / 2, cy = 260, R = 170;
+    const live = clockOn();
+    const pos = live ? posAt(Math.max(ctx.currentTime, start), start, BPM, TALA) : { cycle: 0, beat: -1, sixteenth: 0 };
+    const beatPhase = live ? ((Math.max(ctx.currentTime, start) - start) / BEAT) % 1 : 0;
+    const samK = Math.max(0, 1 - (now - samFlash) / 900);
+
+    // 1. Pichwai backdrop.
+    g.drawImage(backdrop.img, 0, 0, W, H);
+
+    // 2. A plain, softly lit arched niche behind the player, so the cut-out sits on a clean background.
+    const nx = NICHE.x, ny = NICHE.y, nw = NICHE.w, nh = NICHE.h;
+    const niche = new Path2D();
+    niche.moveTo(nx, ny + nh);
+    niche.lineTo(nx, ny + nw / 2);
+    niche.arc(nx + nw / 2, ny + nw / 2, nw / 2, Math.PI, 0);
+    niche.lineTo(nx + nw, ny + nh);
+    niche.closePath();
+    const ng = g.createRadialGradient(nx + nw / 2, ny + nh * 0.42, 40, nx + nw / 2, ny + nh * 0.5, nh * 0.75);
+    ng.addColorStop(0, "#3B2A6E"); ng.addColorStop(0.55, "#221650"); ng.addColorStop(1, "#140B2E");
+    g.save(); g.shadowColor = "rgba(0,0,0,.6)"; g.shadowBlur = 40;
+    g.fillStyle = ng; g.fill(niche); g.restore();
+    g.strokeStyle = hexA(GOLD, 0.75 + samK * 0.25); g.lineWidth = 6 + samK * 4; g.stroke(niche);
+    g.strokeStyle = hexA(GOLD, 0.3); g.lineWidth = 2;
+    g.save(); g.translate(nx + nw / 2, ny + nh / 2); g.scale(0.96, 0.975); g.translate(-(nx + nw / 2), -(ny + nh / 2)); g.stroke(niche); g.restore();
+    const glow = g.createRadialGradient(W / 2, ny + nh * 0.38, 10, W / 2, ny + nh * 0.38, 260 + (1 - beatPhase) * 20 + samK * 80);
+    glow.addColorStop(0, `rgba(255,214,120,${0.16 + samK * 0.18})`); glow.addColorStop(1, "rgba(255,214,120,0)");
+    g.save(); g.clip(niche); g.fillStyle = glow; g.fillRect(nx, ny, nw, nh); g.restore();
+
+    // 3. The player: cut out into the painting (or a soft-edged window if segmentation is unavailable).
+    if (ready) {
+      if (person.width !== video.videoWidth) { person.width = video.videoWidth; person.height = video.videoHeight; }
+      pg.globalCompositeOperation = "source-over";
+      pg.clearRect(0, 0, person.width, person.height);
+      pg.drawImage(video, 0, 0);
+      pg.globalCompositeOperation = "destination-in";
+      if (segmenter && maskCanvas.width) {
+        pg.drawImage(maskCanvas, 0, 0, person.width, person.height);
+      } else {
+        const fe = pg.createRadialGradient(person.width / 2, person.height / 2, person.height * 0.3, person.width / 2, person.height / 2, person.height * 0.62);
+        fe.addColorStop(0, "#000"); fe.addColorStop(1, "rgba(0,0,0,0)");
+        pg.fillStyle = fe; pg.fillRect(0, 0, person.width, person.height);
+      }
+      g.save();
+      g.translate(cam.x + cam.w, cam.y); g.scale(-1, 1);
+      g.shadowColor = "rgba(255,200,90,0.85)"; g.shadowBlur = 28;
+      g.drawImage(person, 0, 0, cam.w, cam.h);
+      g.restore();
+    }
+
+    // 4. Fireflies.
+    for (const f of flies) {
+      f.p += dt * f.s; f.x += Math.cos(f.p) * 0.4; f.y += Math.sin(f.p * 1.3) * 0.3;
+      g.globalAlpha = 0.35 + 0.35 * Math.sin(f.p * 3);
+      g.fillStyle = "#FFE9A8"; g.beginPath(); g.arc(f.x, f.y, 2.5 * f.s + 1, 0, Math.PI * 2); g.fill();
+    }
+    g.globalAlpha = 1;
+
+    // 5. Tanpura, with its strings shimmering on each pluck.
+    drawPlaced(TANPURA);
+    const sinceStart = ctx.currentTime - droneStart;
+    if (sinceStart > 0) {
+      const pluck = Math.floor(sinceStart / 1.2), age = sinceStart - pluck * 1.2;
+      const xs = [[108, 102], [116, 114], [124, 126], [132, 138]][pluck % 4]!;
+      g.save(); g.translate(TANPURA.x, TANPURA.y); g.scale(TANPURA.s, TANPURA.s);
+      g.strokeStyle = `rgba(255,236,170,${Math.max(0, 1 - age / 1.1)})`; g.lineWidth = 6;
+      g.shadowColor = GOLD; g.shadowBlur = 22;
+      g.beginPath(); g.moveTo(xs[0]!, 92);
+      for (let yy = 92; yy <= 742; yy += 26) g.lineTo(xs[0]! + (xs[1]! - xs[0]!) * ((yy - 92) / 650) + Math.sin(yy / 18 + now / 30) * 3 * (1 - age), yy);
+      g.stroke(); g.restore();
+    }
+
+    // 6. Shehnai, glowing while it sings.
+    const shK = Math.max(0, 1 - (ctx.currentTime - lastShehnai) / (BEAT * 4.5));
+    g.save(); g.shadowColor = GOLD; g.shadowBlur = 8 + shK * 50;
+    drawPlaced(SHEHNAI, shK * 0.04); g.restore();
+
+    // 7. Manjira (drawn in code): two brass cymbals on a cord, swinging on each strike.
+    const mK = Math.max(0, 1 - (ctx.currentTime - lastManjira) / 0.6);
+    g.save(); g.translate(MANJIRA.x, MANJIRA.y - 140);
+    g.strokeStyle = "#D81B72"; g.lineWidth = 5;
+    g.beginPath(); g.moveTo(-50, 80); g.quadraticCurveTo(0, -10, 50, 80); g.stroke();
+    for (const side of [-1, 1]) {
+      g.save(); g.translate(side * 46, 140); g.rotate(side * (0.25 + mK * 0.35));
+      const cg = g.createRadialGradient(-12, -10, 4, 0, 0, 62);
+      cg.addColorStop(0, "#FFF1B8"); cg.addColorStop(0.45, "#E2A32A"); cg.addColorStop(1, "#7A4E00");
+      g.fillStyle = cg; g.strokeStyle = "#140B2E"; g.lineWidth = 3.5;
+      g.shadowColor = GOLD; g.shadowBlur = 10 + mK * 45;
+      g.beginPath(); g.ellipse(0, 0, 58, 50, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.shadowBlur = 0; g.fillStyle = "#8A5A00";
+      g.beginPath(); g.ellipse(0, 0, 18, 15, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+      g.restore();
+    }
+    g.restore();
+
+    // 8. The main drum: artwork, zone glow, membrane ripples and labels.
+    const p = main();
+    const lastHit = Math.max(...p.art.zones.map((z) => flash.get(z.id) ?? -9));
+    const bounce = Math.max(0, 1 - (ctx.currentTime - lastHit) / 0.18) * 0.025;
+    g.save(); g.shadowColor = "rgba(0,0,0,.55)"; g.shadowBlur = 40; g.shadowOffsetY = 18;
+    drawPlaced(p, bounce); g.restore();
+    g.save(); g.translate(p.x, p.y); g.scale(p.s, p.s);
+    g.globalCompositeOperation = "lighter";
+    for (const z of p.art.zones) {
+      const k = Math.max(0, 1 - (ctx.currentTime - (flash.get(z.id) ?? -9)) / 0.35);
+      if (k <= 0) continue;
+      g.fillStyle = hexA(ZONE_SOUND[z.id]?.color ?? GOLD, 0.55 * k);
+      g.fill(z.path, z.rule);
+    }
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const r = ripples[i]!;
+      const k = (now - r.t0) / 650;
+      if (k > 1 || r.p !== p) { ripples.splice(i, 1); continue; }
+      const zone = p.art.zones.find((z) => z.id === r.zone);
+      if (!zone) continue;
+      g.save(); g.clip(zone.path, zone.rule);
+      for (let ring = 0; ring < 3; ring++) {
+        const rk = k - ring * 0.12;
+        if (rk <= 0) continue;
+        g.strokeStyle = hexA(r.color, (1 - rk) * 0.9); g.lineWidth = 7 * (1 - rk) + 1;
+        g.beginPath(); g.ellipse(r.lx, r.ly, 20 + rk * 170, (20 + rk * 170) * 0.56, 0, 0, Math.PI * 2); g.stroke();
+      }
+      g.restore();
+    }
+    g.globalCompositeOperation = "source-over";
+    if (chart && p === TABLA) {
+      for (const n of chart) {
+        const lead = n.t - ctx.currentTime;
+        if (n.result || lead > CUE_LEAD || lead < -GOOD) continue;
+        const at = ZONE_LABEL_AT[n.zone];
+        const zone = p.art.zones.find((z) => z.id === n.zone);
+        if (!at || !zone) continue;
+        const k = Math.max(0, lead / CUE_LEAD);
+        if (k < 0.3) { g.fillStyle = hexA(GOLD, 0.35 * (1 - k / 0.3)); g.fill(zone.path, zone.rule); }
+        g.save(); g.shadowColor = GOLD; g.shadowBlur = 18;
+        g.strokeStyle = hexA(k < 0.08 ? "#FFFFFF" : GOLD, 1 - k * 0.6); g.lineWidth = 7;
+        g.beginPath(); g.ellipse(at[0], at[1] - 8, 30 + k * 190, (30 + k * 190) * 0.6, 0, 0, Math.PI * 2); g.stroke();
+        g.restore();
+      }
+    }
+    g.textAlign = "center";
+    for (const z of p.art.zones) {
+      const at = ZONE_LABEL_AT[z.id]; const info = ZONE_SOUND[z.id];
+      if (!at || !info) continue;
+      const k = Math.max(0, 1 - (ctx.currentTime - (flash.get(z.id) ?? -9)) / 0.5);
+      g.font = `800 ${30 + k * 8}px system-ui`;
+      g.lineWidth = 5; g.strokeStyle = "rgba(20,11,46,.75)"; g.strokeText(info.label, at[0], at[1]);
+      g.fillStyle = k > 0 ? "#fff" : "rgba(255,243,214,.85)"; g.fillText(info.label, at[0], at[1]);
+    }
+    g.restore();
+
+    // 9. Hands: glowing diya fingertips with trails; strikes on fast downward flicks.
+    const seen = new Set<number>();
+    handRes?.landmarks.forEach((lm, i) => {
+      const tip = lm[8];
+      if (!tip) return;
+      seen.add(i);
+      const { x, y } = toStage(tip.x, tip.y);
+      const pr = prev.get(i);
+      if (pr && now > pr.t) {
+        const vy = (y - pr.y) / ((now - pr.t) / 1000);
+        if (vy > 1500) strike(x, y, vy / 3800);
+      }
+      prev.set(i, { x, y, t: now });
+      const tr = trails.get(i) ?? [];
+      tr.push({ x, y }); if (tr.length > 14) tr.shift();
+      trails.set(i, tr);
+    });
+    for (const id of [...trails.keys()]) if (!seen.has(id)) { trails.delete(id); prev.delete(id); }
+    for (const tr of trails.values()) {
+      for (let j = 1; j < tr.length; j++) {
+        const a = tr[j - 1]!, b = tr[j]!;
+        g.strokeStyle = `rgba(255,190,90,${(j / tr.length) * 0.8})`; g.lineWidth = (j / tr.length) * 16; g.lineCap = "round";
+        g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+      }
+      const h = tr[tr.length - 1]!;
+      g.save(); g.shadowColor = SAFFRON; g.shadowBlur = 40;
+      g.fillStyle = "#FFE08A"; g.beginPath(); g.arc(h.x, h.y, 16, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#fff"; g.beginPath(); g.arc(h.x, h.y, 7, 0, Math.PI * 2); g.fill(); g.restore();
+    }
+
+    // 10. Petals.
+    for (let i = petals.length - 1; i >= 0; i--) {
+      const q = petals[i]!;
+      q.vy += 700 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.rot += q.vr * dt; q.life -= dt * 0.9;
+      if (q.life <= 0) { petals.splice(i, 1); continue; }
+      g.save(); g.translate(q.x, q.y); g.rotate(q.rot); g.globalAlpha = Math.min(1, q.life * 1.5);
+      g.fillStyle = q.color; g.beginPath(); g.ellipse(0, 0, q.size, q.size * 0.42, 0, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+    if (samK > 0.97 && petals.length < 120) for (let i = 0; i < 18; i++) burst(Math.random() * W, 380 + Math.random() * 120, 1, Math.random() < 0.5 ? LOTUS : GOLD);
+
+    // 11. Bol pops.
+    g.textAlign = "center";
+    for (let i = pops.length - 1; i >= 0; i--) {
+      const q = pops[i]!; const k = (now - q.t0) / 800;
+      if (k > 1) { pops.splice(i, 1); continue; }
+      const y = q.y - k * 70, sc = 1 + Math.min(1, k * 6) * 0.15 - k * 0.1;
+      g.globalAlpha = 1 - k * k;
+      g.font = `800 ${Math.round(68 * sc)}px Georgia, serif`;
+      g.lineWidth = 8; g.strokeStyle = "rgba(20,11,46,.8)"; g.strokeText(q.text, q.x, y); g.fillStyle = q.color; g.fillText(q.text, q.x, y);
+      g.font = `700 ${Math.round(44 * sc)}px system-ui`;
+      g.strokeText(q.sub, q.x, y + 52); g.fillStyle = CREAM; g.fillText(q.sub, q.x, y + 52);
+      g.globalAlpha = 1;
+    }
+
+    // 11b. Play-along: misses, count-in, streak and the result card.
+    if (chart) {
+      for (const n of chart) if (!n.result && ctx.currentTime - latency > n.t + GOOD) { n.result = "miss"; judge("miss"); }
+      const notes = chart;
+      if (notes.every((n) => n.result)) finishChart(notes);
+      else {
+        const first = notes[0]!.t, toGo = first - ctx.currentTime;
+        g.textAlign = "center";
+        if (toGo > 0 && toGo <= BEAT * 4) {
+          const c = Math.ceil(toGo / BEAT);
+          g.font = "800 150px Georgia, serif"; g.lineWidth = 10; g.strokeStyle = "rgba(20,11,46,.8)";
+          g.strokeText(String(c), W / 2, 960); g.fillStyle = GOLD; g.fillText(String(c), W / 2, 960);
+        }
+        const done = notes.filter((n) => n.result).length;
+        g.textAlign = "left"; g.font = "700 30px system-ui"; g.fillStyle = CREAM;
+        g.fillText(`Play-along  ${done}/${notes.length}`, 50, 180);
+        g.fillStyle = GOLD; g.fillText(`Streak ${streak}`, 50, 222);
+      }
+    }
+    if (result && now - result.t0 < 12_000) drawResult(g, result, Math.min(1, (now - result.t0) / 400));
+
+    // 12. Tala ring: 16 beats of teentaal, Sam (X) and Khali (O), sweeping playhead.
+    const cx = W / 2, cy = 250, R = 160;
+    g.fillStyle = "rgba(20,11,46,.55)"; g.beginPath(); g.arc(cx, cy, R + 46, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = hexA(GOLD, 0.8); g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, R + 46, 0, Math.PI * 2); g.stroke();
+    if (live) {
+      const head = -Math.PI / 2 + ((pos.beat + beatPhase) / 16) * Math.PI * 2;
+      g.strokeStyle = hexA(GOLD, 0.35); g.lineWidth = 10; g.beginPath(); g.arc(cx, cy, R, -Math.PI / 2, head); g.stroke();
+    }
     for (let b = 0; b < 16; b++) {
       const a = -Math.PI / 2 + (b / 16) * Math.PI * 2;
       const on = b === pos.beat;
-      g.beginPath(); g.arc(cx + Math.cos(a) * R, cy + Math.sin(a) * R, on ? 18 : 10, 0, Math.PI * 2);
-      g.fillStyle = on ? "#ffd166" : b === 0 ? "#ff6b6b" : b === 8 ? "#6ec6ff" : "rgba(247,231,196,.5)";
-      g.shadowColor = "#ffb347"; g.shadowBlur = on ? 30 : 0; g.fill(); g.shadowBlur = 0;
-    }
-    g.fillStyle = "#f7e7c4"; g.font = "bold 44px system-ui"; g.textAlign = "center";
-    g.fillText(pos.beat === 0 ? "X  सम" : pos.beat === 8 ? "O  खाली" : `${pos.beat + 1}`, cx, cy + 16);
-
-    // Drums with glow on recent hits.
-    for (const drum of DRUMS) {
-      const age = (ctx.currentTime - (hits.get(drum.id) ?? -9)) * 1000;
-      const pulse = Math.max(0, 1 - age / 300);
-      g.beginPath(); g.ellipse(drum.x, drum.y, drum.r * (1 + pulse * 0.08), drum.r * 0.55, 0, 0, Math.PI * 2);
-      g.fillStyle = drum.color; g.shadowColor = "#ffb347"; g.shadowBlur = 20 + pulse * 60; g.fill(); g.shadowBlur = 0;
-      g.beginPath(); g.ellipse(drum.x, drum.y, drum.r * 0.42, drum.r * 0.23, 0, 0, Math.PI * 2);
-      g.fillStyle = "#1c1410"; g.fill();
-      g.strokeStyle = "#f2d49b"; g.lineWidth = 6; g.beginPath(); g.ellipse(drum.x, drum.y, drum.r, drum.r * 0.55, 0, 0, Math.PI * 2); g.stroke();
-    }
-
-    // Hands: fingertip trails and strike detection on downward speed.
-    res?.landmarks.forEach((lm, i) => {
-      const tip = lm[8]; if (!tip) return;
-      const x = (1 - tip.x) * W, y = tip.y * H;
-      const p = prev.get(i);
-      if (p) {
-        const vy = (y - p.y) / ((now - p.t) / 1000);
-        if (vy > 1800) strike(x, y, vy / 4000);
+      const bx = cx + Math.cos(a) * R, by = cy + Math.sin(a) * R;
+      g.save(); g.shadowColor = SAFFRON; g.shadowBlur = on ? 30 : 0;
+      g.fillStyle = on ? "#FFE08A" : b === 0 ? LOTUS : b === 8 ? "#9FD4FF" : hexA(CREAM, 0.55);
+      g.beginPath(); g.arc(bx, by, on ? 17 : b % 4 === 0 ? 11 : 7, 0, Math.PI * 2); g.fill(); g.restore();
+      if (b === 0 || b === 8) {
+        g.fillStyle = CREAM; g.font = "700 22px system-ui"; g.textAlign = "center";
+        g.fillText(b === 0 ? "X" : "O", cx + Math.cos(a) * (R + 30), cy + Math.sin(a) * (R + 30) + 8);
       }
-      prev.set(i, { x, y, t: now });
-      g.beginPath(); g.arc(x, y, 22, 0, Math.PI * 2); g.fillStyle = "rgba(255,209,102,.9)";
-      g.shadowColor = "#ffd166"; g.shadowBlur = 40; g.fill(); g.shadowBlur = 0;
-    });
-
-    // Hit effects: expanding rings and bol text.
-    for (let i = fx.length - 1; i >= 0; i--) {
-      const f = fx[i]!; const k = (now - f.t0) / 700;
-      if (k > 1) { fx.splice(i, 1); continue; }
-      g.globalAlpha = 1 - k;
-      g.strokeStyle = f.color; g.lineWidth = 8 * (1 - k);
-      g.beginPath(); g.ellipse(f.x, f.y, 160 + k * 220, (160 + k * 220) * 0.55, 0, 0, Math.PI * 2); g.stroke();
-      g.fillStyle = f.color; g.font = "bold 72px system-ui"; g.fillText(f.text, f.x, f.y - 200 - k * 80);
-      g.globalAlpha = 1;
     }
-    g.fillStyle = "rgba(247,231,196,.8)"; g.font = "32px system-ui"; g.textAlign = "right";
-    g.fillText("AirTaal", W - 40, H - 40);
+    g.textAlign = "center"; g.fillStyle = CREAM;
+    g.font = live ? "700 50px Georgia, serif" : "700 34px Georgia, serif";
+    g.fillText(!live ? "बजाइए · Play" : pos.beat === 0 ? "सम" : pos.beat === 8 ? "खाली" : String(pos.beat + 1), cx, cy + 10);
+    g.font = "600 20px system-ui"; g.fillStyle = hexA(GOLD, 0.9);
+    g.fillText(`TEENTAAL · ${BPM} BPM`, cx, cy + 46);
+
+    // 13. Title, hint and watermark.
+    g.textAlign = "left"; g.fillStyle = GOLD; g.font = "700 44px Georgia, serif"; g.fillText("AirTaal", 48, 100);
+    g.fillStyle = hexA(CREAM, 0.8); g.font = "600 20px system-ui"; g.fillText("music-orchestra-team.vercel.app", 50, 130);
+    if (!chart && !handRes?.landmarks.length && performance.now() - lastAnyHit > 6000) {
+      g.textAlign = "center"; g.fillStyle = hexA(CREAM, 0.9); g.font = "600 32px system-ui";
+      g.lineWidth = 6; g.strokeStyle = "rgba(20,11,46,.7)";
+      const hint = stream ? "Raise your hands, then flick a finger down onto a drum" : "Tap the drums, the manjira or the shehnai";
+      g.strokeText(hint, W / 2, 1040); g.fillText(hint, W / 2, 1040);
+    }
+    if (rec) {
+      const secs = Math.floor((now - recStarted) / 1000);
+      g.fillStyle = "#D62839"; g.beginPath(); g.arc(W - 210, 92, 12, 0, Math.PI * 2); g.fill();
+      g.textAlign = "left"; g.fillStyle = CREAM; g.font = "700 28px system-ui"; g.fillText(`REC 0:${String(secs).padStart(2, "0")}`, W - 188, 102);
+    }
+
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+}
+
+/** The end-of-run card: drawn on the stage so it is part of any recording. */
+function drawResult(g: CanvasRenderingContext2D, r: Result, k: number): void {
+  const w = 820, h = 640, x = (W - w) / 2, y = 560 + (1 - k) * 60;
+  g.save(); g.globalAlpha = k;
+  g.shadowColor = "rgba(0,0,0,.6)"; g.shadowBlur = 50;
+  g.fillStyle = "rgba(20,11,46,.92)"; g.beginPath(); g.roundRect(x, y, w, h, 36); g.fill();
+  g.shadowBlur = 0; g.strokeStyle = GOLD; g.lineWidth = 4; g.stroke();
+  g.strokeStyle = hexA(GOLD, 0.4); g.lineWidth = 2; g.beginPath(); g.roundRect(x + 16, y + 16, w - 32, h - 32, 26); g.stroke();
+  g.textAlign = "center";
+  g.fillStyle = GOLD; g.font = "600 26px system-ui"; g.fillText("PLAY-ALONG · TEENTAAL THEKA", W / 2, y + 74);
+  g.save(); g.shadowColor = SAFFRON; g.shadowBlur = 40;
+  g.fillStyle = r.grade === "S" ? "#FFE08A" : CREAM; g.font = "800 230px Georgia, serif"; g.fillText(r.grade, W / 2, y + 300);
+  g.restore();
+  g.fillStyle = CREAM; g.font = "700 56px system-ui"; g.fillText(`${Math.round(r.acc * 100)}% accuracy`, W / 2, y + 390);
+  g.font = "600 32px system-ui";
+  g.fillStyle = JUDGE_STYLE.perfect.color; g.fillText(`Perfect ${r.perfect}`, W / 2 - 240, y + 460);
+  g.fillStyle = JUDGE_STYLE.good.color; g.fillText(`Good ${r.good}`, W / 2, y + 460);
+  g.fillStyle = JUDGE_STYLE.miss.color; g.fillText(`Miss ${r.miss}`, W / 2 + 240, y + 460);
+  g.fillStyle = GOLD; g.fillText(`Best streak ${r.best}`, W / 2, y + 520);
+  g.fillStyle = hexA(CREAM, 0.7); g.font = "600 24px system-ui"; g.fillText("AirTaal · music-orchestra-team.vercel.app", W / 2, y + 590);
+  g.restore();
+}
+
+/** "#RRGGBB" plus alpha to an rgba() string. */
+function hexA(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }

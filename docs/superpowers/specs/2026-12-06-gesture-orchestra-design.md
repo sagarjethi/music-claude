@@ -136,7 +136,7 @@ Thresholds live in one config file so they can be tuned by feel.
 
 ### Jam mode (always sounds good)
 
-- Every strike is quantized to the next 16th of the tala grid and mapped to the stroke that fits the current pattern position.
+- Every strike is quantized to the next 16th of the tala grid and plays the stroke of the zone that was hit (rim, centre, syahi), so the player chooses the stroke.
 - A background theka keeps time once the person nods or plays a few hits; it follows intensity.
 - Melodic layers are loop phrases in the template's key that start on Sam, so nothing can be out of key.
 

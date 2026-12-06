@@ -13,15 +13,14 @@ const TEMPLATE = { ...BAITHAK, bpm: 240 };
 /** Renders a dense theka (level 3) started by a nod at 0 s, through the real mixer and voices. */
 async function renderTheka(deps: AudioEngineDeps = {}): Promise<Float32Array[]> {
   const ctx = new OfflineAudioContext(2, RATE * SECONDS, RATE);
-  const engine = new AudioEngine(ctx, TEMPLATE, deps);
-  // Offline rendering outruns timers: stop the engine's own timer and drive the scheduler from render suspends.
-  engine.scheduler.stop();
+  // Offline rendering outruns timers: no engine timer; render suspends drive the ticks instead.
+  const engine = new AudioEngine(ctx, TEMPLATE, { ...deps, timer: false });
   const jam = new JamMode(engine, TEMPLATE, () => ({}));
   jam.handle({ type: "intensity", level: 3, t: 0 }, 0);
   jam.handle({ type: "nod", t: 0 }, 0);
   for (let t = TICK; t < SECONDS; t += TICK) {
     void ctx.suspend(t).then(() => {
-      engine.scheduler.tick();
+      engine.tick();
       void ctx.resume();
     });
   }

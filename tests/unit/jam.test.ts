@@ -62,6 +62,8 @@ interface Rig {
   fades: Fade[];
   /** Moves the fake audio clock forward in 25 ms scheduler ticks. */
   advance(to: number): void;
+  /** Moves the clock straight to `to` with a single tick, as when a hidden tab's timers are throttled. */
+  jump(to: number): void;
   now(): number;
 }
 
@@ -83,6 +85,7 @@ function rig(template: Template = TEMPLATE): Rig {
     mixer: fakeMixer(fades),
     voices: { tabla: recordingVoice(played) },
     drone: { start() {}, stop() {} },
+    timer: false,
   });
   engines.push(engine);
   const jam = new JamMode(engine, template, () => LAYOUT, DEFAULT_STAGE);
@@ -95,8 +98,12 @@ function rig(template: Template = TEMPLATE): Rig {
     advance(to) {
       while (clock.currentTime < to) {
         clock.currentTime = Math.min(to, clock.currentTime + 0.025);
-        engine.scheduler.tick();
+        engine.tick();
       }
+    },
+    jump(to) {
+      clock.currentTime = to;
+      engine.tick();
     },
   };
 }
@@ -317,4 +324,17 @@ test("a change applied sooner does not cancel a stop already planned for the nex
   const last = (layer: Layer) => r.fades.filter((f) => f.layer === layer).at(-1);
   expect(last("drone")).toEqual({ layer: "drone", gain: 0, at: 19 });
   expect(last("rhythm")).toEqual({ layer: "rhythm", gain: 0, at: 19 });
+});
+
+test("after timers stall the theka carries on along the grid without burst-playing the missed beats", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(18);
+  r.jump(40.3);
+  r.advance(42.5);
+  // Teentaal beats 9 and 10 (41 s and 42 s) are Tin; beat 8 (40 s) has passed and is skipped.
+  expect(backing(r, 18.5, 43)).toEqual([
+    [41, "tin"],
+    [42, "tin"],
+  ]);
 });

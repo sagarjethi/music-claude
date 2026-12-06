@@ -4,7 +4,7 @@ import type { Voice } from "../instruments/voice";
 import type { Template } from "../templates";
 import { Mixer, type Layer } from "./mixer";
 import { NoteBus, type NoteEvent } from "./noteEvents";
-import { Scheduler } from "./scheduler";
+import { Scheduler, TICK_INTERVAL_MS } from "./scheduler";
 import { TALAS, posAt } from "./tala";
 
 const LAYERS: readonly Layer[] = ["rhythm", "drone", "melody", "player"];
@@ -17,6 +17,8 @@ export interface AudioEngineDeps {
   /** Voices by voice id (the ids a template names, e.g. "tabla"). */
   voices?: Record<string, Voice>;
   drone?: TanpuraVoice;
+  /** False to run no timer, so the caller drives `tick()` (fake clocks, offline rendering). Default true. */
+  timer?: boolean;
 }
 
 const logged = new Set<string>();
@@ -46,13 +48,15 @@ export class AudioEngine {
   readonly startTime: number;
   readonly mixer: Mixer;
   readonly notes = new NoteBus();
-  readonly scheduler: Scheduler;
 
   private readonly ctx: BaseAudioContext;
   private readonly template: Template;
   private readonly voices: Record<string, Voice>;
   private readonly drone: TanpuraVoice;
   private droneOn = false;
+  private readonly scheduler: Scheduler;
+  private readonly pumps = new Set<(now: number) => void>();
+  private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(ctx: BaseAudioContext, template: Template, deps: AudioEngineDeps = {}) {
     this.ctx = ctx;
@@ -62,7 +66,33 @@ export class AudioEngine {
     this.drone = deps.drone ?? createTanpuraVoice(template.keyHz);
     this.startTime = ctx.currentTime;
     this.scheduler = new Scheduler(() => this.ctx.currentTime);
-    this.scheduler.start();
+    if (deps.timer ?? true) this.timer = setInterval(() => this.tick(), TICK_INTERVAL_MS);
+  }
+
+  /**
+   * One scheduler tick: runs every `onTick` function, then fires the queued callbacks due within the lookahead.
+   * Runs every 25 ms from the engine's timer.
+   */
+  tick(): void {
+    const now = this.ctx.currentTime;
+    for (const fn of this.pumps) {
+      try {
+        fn(now);
+      } catch (err) {
+        logOnce("tick function failed", err);
+      }
+    }
+    this.scheduler.tick();
+  }
+
+  /**
+   * Calls `fn(now)` on every tick, before queued callbacks fire, so a repeating part can queue what falls in
+   * its window. Unlike a callback that queues its own successor, it survives a stalled timer (a hidden tab),
+   * where the scheduler drops late callbacks. Returns the unsubscribe function.
+   */
+  onTick(fn: (now: number) => void): () => void {
+    this.pumps.add(fn);
+    return () => this.pumps.delete(fn);
   }
 
   get now(): number {
@@ -127,7 +157,9 @@ export class AudioEngine {
   }
 
   dispose(): void {
-    this.scheduler.stop();
+    if (this.timer !== null) clearInterval(this.timer);
+    this.timer = null;
+    this.pumps.clear();
     if (this.droneOn) this.drone.stop(this.ctx.currentTime);
     this.droneOn = false;
     this.notes.clear();

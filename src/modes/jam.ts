@@ -75,6 +75,9 @@ export class JamMode {
   private started = false;
   /** Bumped by stop() so beats already queued on the scheduler do nothing. */
   private generation = 0;
+  /** Grid index of the next theka beat to queue. */
+  private nextBeatIndex = 0;
+  private readonly unsubscribeTick: () => void;
 
   constructor(
     private readonly engine: AudioEngine,
@@ -84,6 +87,7 @@ export class JamMode {
   ) {
     this.tala = TALAS[template.tala];
     this.beatDur = 60 / template.bpm;
+    this.unsubscribeTick = engine.onTick((now) => this.queueBeats(now));
   }
 
   /** Reacts to one intent. `now` is the AudioContext time; quantizing uses it, not the intent's own timestamp. */
@@ -142,6 +146,7 @@ export class JamMode {
     if (this.disposed) return;
     this.disposed = true;
     this.generation++;
+    this.unsubscribeTick();
     const now = this.engine.now;
     for (const layer of ["rhythm", "melody", "drone"]) this.engine.setLayer(layer, false, now);
   }
@@ -166,16 +171,25 @@ export class JamMode {
     const sam = this.nextSam(now);
     this.theka.set(sam, true);
     this.applyLayers(sam);
-    this.queueBeat(Math.round((sam - this.engine.startTime) / this.beatDur), this.generation);
+    this.nextBeatIndex = Math.round((sam - this.engine.startTime) / this.beatDur);
   }
 
-  /** Queues beat number `n` (counted from the grid start); when it fires it plays and queues the next beat. */
-  private queueBeat(n: number, generation: number): void {
-    this.engine.schedule(this.engine.startTime + n * this.beatDur, (time) => {
-      if (generation !== this.generation) return;
-      this.queueBeat(n + 1, generation);
-      if (this.thekaPlays(time)) this.playBeat(time);
-    });
+  /**
+   * Queues the theka beats that start within one beat of `now`, so at most about one beat is ever queued.
+   * Beats already in the past (after a stalled timer) are skipped rather than played late.
+   */
+  private queueBeats(now: number): void {
+    if (!this.started) return;
+    const start = this.engine.startTime;
+    const firstFuture = Math.ceil((now - start) / this.beatDur - EPS);
+    let n = Math.max(this.nextBeatIndex, firstFuture);
+    const generation = this.generation;
+    for (; start + n * this.beatDur < now + this.beatDur; n++) {
+      this.engine.schedule(start + n * this.beatDur, (time) => {
+        if (generation === this.generation && this.thekaPlays(time)) this.playBeat(time);
+      });
+    }
+    this.nextBeatIndex = n;
   }
 
   private thekaPlays(t: number): boolean {

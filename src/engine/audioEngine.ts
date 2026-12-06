@@ -10,6 +10,8 @@ import { TALAS, posAt } from "./tala";
 const LAYERS: readonly Layer[] = ["rhythm", "drone", "melody", "player"];
 /** Time constant of a layer fade, in seconds: about 95% of the way after three of these. */
 const LAYER_FADE_TC = 0.03;
+/** A fade-in starts this long before its time, so the stroke on that grid line sounds at full level. */
+const FADE_IN_LEAD_S = 0.1;
 
 /** Test seams: replace the sound-producing parts while keeping the engine's timing and routing. */
 export interface AudioEngineDeps {
@@ -49,6 +51,8 @@ export class AudioEngine {
   private droneOn = false;
   /** Planned drone transitions, in time order, not yet handed to the voice. */
   private dronePlan: { at: number; on: boolean }[] = [];
+  /** Time of the last drone transition handed to the voice; it cannot be undone, so later plans start after it. */
+  private droneHandedAt = -Infinity;
   private readonly logged = new Set<string>();
   private readonly scheduler: Scheduler;
   private readonly pumps = new Set<(now: number) => void>();
@@ -144,7 +148,8 @@ export class AudioEngine {
   }
 
   /**
-   * Fades a mixer layer in or out from `at`, replacing any automation planned for that layer at or after `at`.
+   * Fades a mixer layer in or out from `at`, replacing any automation planned for that layer from the fade's
+   * start on. A fade-in starts 0.1 s before `at` (not before now), so the layer is at full level on `at`.
    * For the drone this also plans the tanpura's start or stop at `at`; planned transitions are handed to the
    * voice only once they fall within the lookahead, so a later change can still replace them, and a source is
    * never started while another plays.
@@ -152,11 +157,14 @@ export class AudioEngine {
   setLayer(layer: string, on: boolean, at: number): void {
     if (!(LAYERS as readonly string[]).includes(layer)) throw new RangeError(`unknown layer: ${layer}`);
     const bus = this.mixer.bus(layer as Layer);
-    const t = Math.max(at, this.ctx.currentTime);
-    bus.gain.cancelScheduledValues(t);
-    bus.gain.setTargetAtTime(on ? 1 : 0, t, LAYER_FADE_TC);
+    const now = this.ctx.currentTime;
+    const t = Math.max(at, now);
+    const fadeAt = on ? Math.max(at - FADE_IN_LEAD_S, now) : t;
+    bus.gain.cancelScheduledValues(fadeAt);
+    bus.gain.setTargetAtTime(on ? 1 : 0, fadeAt, LAYER_FADE_TC);
     if (layer !== "drone") return;
-    this.dronePlan = [...this.dronePlan.filter((p) => p.at < t), { at: t, on }];
+    const planAt = Math.max(t, this.droneHandedAt);
+    this.dronePlan = [...this.dronePlan.filter((p) => p.at < planAt), { at: planAt, on }];
     this.applyDroneDue(this.ctx.currentTime);
   }
 
@@ -166,6 +174,7 @@ export class AudioEngine {
       const { at, on } = this.dronePlan.shift()!;
       if (on === this.droneOn) continue;
       this.droneOn = on;
+      this.droneHandedAt = Math.max(at, now);
       try {
         if (on) this.drone.start(this.ctx, this.mixer.bus("drone"), Math.max(at, now));
         else this.drone.stop(Math.max(at, now));

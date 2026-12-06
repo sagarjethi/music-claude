@@ -148,8 +148,10 @@ export class JamMode {
           this.present.set(sam, true);
           this.applyLayers(now);
         } else {
-          this.present.set(now, false);
-          this.applyLayers(now);
+          // From the first beat not yet committed, so a committed beat is heard whole.
+          const beat = this.nextBeat(committed);
+          this.present.set(beat, false);
+          this.applyLayers(beat);
         }
         break;
     }

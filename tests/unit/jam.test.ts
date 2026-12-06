@@ -311,14 +311,14 @@ test("stop silences the backing at the next beat and strikes play nothing until 
     [32, "na"],
     [32, "ge"],
   ]);
-  expect([18.9, 19, 31.9, 32].map((t) => r.gain("rhythm", t))).toEqual([1, 0, 0, 1]);
+  expect([18.9, 19, 31.85, 31.9].map((t) => r.gain("rhythm", t))).toEqual([1, 0, 0, 1]);
 });
 
 test("spread on brings the melody layer in at the next Sam", () => {
   const r = rig();
   r.jam.handle({ type: "nod", t: 0 }, 1);
   r.jam.handle({ type: "spread", on: true, t: 0 }, 20);
-  expect([31.9, 32].map((t) => r.gain("melody", t))).toEqual([0, 1]);
+  expect([31.85, 31.9].map((t) => r.gain("melody", t))).toEqual([0, 1]);
 });
 
 test("losing the player fades to the drone alone, and the backing returns at Sam", () => {
@@ -327,11 +327,13 @@ test("losing the player fades to the drone alone, and the backing returns at Sam
   r.advance(20);
   r.jam.handle({ type: "presence", present: false, t: 0 }, 20);
   r.advance(24);
-  expect(r.gain("rhythm", 20)).toBe(0);
-  expect(r.gain("melody", 20)).toBe(0);
+  // Muted from the first uncommitted beat.
+  expect(r.gain("rhythm", 21)).toBe(0);
+  expect(r.gain("melody", 21)).toBe(0);
   expect(r.gain("drone", 24)).toBe(1);
   expect(r.drone).toEqual([["start", 1]]);
   expect(backing(r, 20.5, 24)).toEqual([]);
+  expect(backing(r, 19.5, 20.5).length).toBe(2);
   r.jam.handle({ type: "presence", present: true, t: 0 }, 24);
   r.advance(33);
   expect(backing(r, 24, 32.5)).toEqual([
@@ -366,7 +368,7 @@ test("stop mutes everything at the first uncommitted beat and resume brings the 
   r.jam.handle({ type: "resume", t: 0 }, 20.1);
   expect(r.drone.at(-1)).toEqual(["start", 20.1]);
   expect(r.gain("drone", 20.1)).toBe(1);
-  expect(r.gain("rhythm", 31.9)).toBe(0);
+  expect(r.gain("rhythm", 31.85)).toBe(0);
 });
 
 test("a change applied sooner does not cancel a stop already planned, and drone sources never overlap", () => {
@@ -381,7 +383,7 @@ test("a change applied sooner does not cancel a stop already planned, and drone 
     ["stop", 19],
   ]);
   expect(r.gain("drone", 19)).toBe(0);
-  expect(r.gain("rhythm", 18.6)).toBe(0);
+  expect(r.gain("rhythm", 19)).toBe(0);
 });
 
 // Decisions taken just inside the scheduler's lookahead: the grid line 0.05 s away is already committed, so the
@@ -419,8 +421,8 @@ test("a resume 0.05 s before Sam waits for the following Sam and keeps it accent
   r.jam.handle({ type: "resume", t: 0 }, 31.95);
   r.advance(48.5);
   expect(backing(r, 19, 48)).toEqual([]);
-  expect(r.gain("rhythm", 47.9)).toBe(0);
-  expect(r.gain("rhythm", 48)).toBe(1);
+  expect(r.gain("rhythm", 47.85)).toBe(0);
+  expect(r.gain("rhythm", 47.9)).toBe(1);
   const sam = r.played.filter((p) => p.bus === "rhythm" && p.time === 48);
   expect(sam.map((p) => [p.stroke, p.velocity])).toEqual([
     ["na", 0.85],
@@ -447,7 +449,7 @@ test("a spread 0.05 s before Sam brings the melody in at the following Sam", () 
   r.jam.handle({ type: "nod", t: 0 }, 1);
   r.advance(31.95);
   r.jam.handle({ type: "spread", on: true, t: 0 }, 31.95);
-  expect([47.9, 48].map((t) => r.gain("melody", t))).toEqual([0, 1]);
+  expect([47.85, 47.9].map((t) => r.gain("melody", t))).toEqual([0, 1]);
 });
 
 test("a tihai asked for 2.05 beats before Sam still lands on that Sam", () => {
@@ -513,4 +515,64 @@ test("after timers stall the theka carries on along the grid without burst-playi
     [41, "tin"],
     [42, "tin"],
   ]);
+});
+
+test("a resume inside the lookahead of a committed stop starts the drone only after that stop", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(18.3);
+  r.jam.handle({ type: "stop", t: 0 }, 18.3);
+  r.advance(18.95);
+  r.jam.handle({ type: "resume", t: 0 }, 18.95);
+  r.advance(25);
+  expect(r.drone).toEqual([
+    ["start", 1],
+    ["stop", 19],
+    ["start", 19],
+  ]);
+});
+
+test("losing the player 0.05 s before a beat lets that committed beat play and mutes at the next", () => {
+  const r = rig();
+  const notes: NoteEvent[] = [];
+  r.engine.notes.on((e) => notes.push(e));
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(19.95);
+  r.jam.handle({ type: "presence", present: false, t: 0 }, 19.95);
+  r.advance(20);
+  r.engine.notes.flush(20);
+  r.advance(23);
+  r.engine.notes.flush(23);
+  expect(backing(r, 19.5, 23)).toEqual([
+    [20, "na"],
+    [20, "ge"],
+  ]);
+  expect(notes.filter((n) => n.source === "backing").map((n) => n.time)).toEqual([20, 20]);
+  expect(r.gain("rhythm", 20.99)).toBe(1);
+  expect(r.gain("rhythm", 21)).toBe(0);
+});
+
+test("fade-ins start 0.1 s before Sam so the Sam stroke sounds at full level", () => {
+  const fadeIn = (r: Rig, layer: Layer, sam: number) =>
+    r.fades.find((f) => f.layer === layer && f.gain === 1 && f.at > sam - 1 && f.at <= sam)?.at;
+  // Backing start.
+  const a = rig();
+  a.jam.handle({ type: "nod", t: 0 }, 1);
+  expect(fadeIn(a, "rhythm", 16)).toBeCloseTo(15.9, 9);
+  // Resume.
+  const b = rig();
+  b.jam.handle({ type: "nod", t: 0 }, 1);
+  b.advance(18.3);
+  b.jam.handle({ type: "stop", t: 0 }, 18.3);
+  b.advance(20.1);
+  b.jam.handle({ type: "resume", t: 0 }, 20.1);
+  expect(fadeIn(b, "rhythm", 32)).toBeCloseTo(31.9, 9);
+  // Presence return.
+  const c = rig();
+  c.jam.handle({ type: "nod", t: 0 }, 1);
+  c.advance(20);
+  c.jam.handle({ type: "presence", present: false, t: 0 }, 20);
+  c.advance(24);
+  c.jam.handle({ type: "presence", present: true, t: 0 }, 24);
+  expect(fadeIn(c, "rhythm", 32)).toBeCloseTo(31.9, 9);
 });

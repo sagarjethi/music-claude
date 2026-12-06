@@ -57,3 +57,9 @@ Task 5: fix round 4 done (06c47a2), all controller acceptance numbers reported m
 Task 5: fix round 4/5 (all 4 addressed, 0 open; commits b8df65a..06c47a2)
 Task 5: complete (commits d88821c..06c47a2, review clean after 4 fix rounds). Known v1 limits: single bounce tap at 20-24 fps (6/20, 15/20); 0.15 strokes at 20 fps 5/s lock out at 26/100 phases; first 1-2 strokes of a 20-24 fps rhythm missed; rare single phantom from 3 consecutive glitched frames is within design.
 Task 5: minor (deferred): add one comment at detectors.ts strict/loose undefined handling (:161/:199).
+Task 6: dispatched (base 6ec9110, opus)
+Task 6 review: Needs fixes. Ruling (plan signature change): Layout/hitTest in stage pixel space via StageView + toStage cover-fit; computeLayout gains view param defaulting to 1080x1920, 16:9 camera - zones must match drawn art - Task 7/8 must map wrists via toStage.
+Ruling: instruments hittable only while alpha >= 0.5.
+Task 6: minor (deferred): no smoothing on reacquire/tracker jitter for instrument placement - revisit in Task 8.
+Task 6: fix round 1/5 (3 addressed, 0 open; commits 3d5e998..6dfdc82)
+Task 6: complete (commits 3d5e998..6dfdc82, review clean). Offsets derived from mockup stand-in figure; tune on camera.

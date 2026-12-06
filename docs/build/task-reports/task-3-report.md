@@ -119,3 +119,44 @@ Manual: ran the dev server, opened `/?soundcheck` in Chromium, clicked synth, sa
 4. Tanpura should be the strongest of the generated voices; the jawari is a static waveshaper, so it lacks the slowly moving formant ("sweep") of a real jawari. If it sounds static, a slow pluck-synchronous bandpass sweep on the buzz branch is the next step.
 5. Pluck interval interpretation (1.2 s per pluck) needs a yes from the lead.
 6. Housekeeping: Vitest browser failure screenshots go to `.vitest/` in the repo root, which is not gitignored. I deleted the ones my RED runs created; consider adding `.vitest/` to .gitignore in a later task.
+
+# Fix round 1
+
+Commit: 95164eb fix(audio): tirakita as phrase, limiter trim, review fixes
+Did not touch src/demo/ or src/main.ts; public signatures unchanged.
+
+## Fixes
+
+1. Tirakita: `bolToStrokes("Tirakita")` throws `RangeError("Tirakita is a phrase; expand it to te,te,ke,te sixteenths")`. `TIRAKITA: Stroke[] = ["te","te","ke","te"]` exported from bols.ts. "Tirakita" stays in `Bol`; the internal table is typed `Record<Exclude<Bol, "Tirakita">, ...>`. The old test is replaced by two tests (throws, with message; TIRAKITA value).
+2. Limiter path is now limiter -> trim (-3.4 dB) -> gain 0.5 -> WaveShaper -> gain 2 -> master. The curve is built over x in [-2, 2] (identity to 0.7, tanh shoulder to a 0.98 ceiling) and divided by 2, so the ceiling is still 0.98 and inputs up to 2.0 are shaped instead of hard-clipped. Doc comment rewritten to describe this. Measured: a constant 0.1 passes as 0.1002.
+3. tabla.ts noise offset is now deterministic (`noiseOffset(t, freq)`, a hash of strike time and filter frequency), matching the reproducibility comment in noise.ts.
+4. sampleVoice.ts uses `Object.hasOwn(files, stroke)`.
+5. `Mixer.limiter` is now a public readonly `DynamicsCompressorNode` (doc: inspection only). New test asserts threshold -6, ratio 20, attack 0.003.
+6. Split the double-statement lines in voices.test.ts.
+
+## Two findings while fixing item 2 (please check)
+
+- A single full-velocity Dha used to peak at about 0.92, above the -6 dB (0.5) threshold, so "passes within 2%" could not hold with any trim: the limiter was correctly compressing it (0.92 -> 0.59). I fixed it in gain staging: tabla.ts multiplies every envelope by `HEADROOM = 0.45`, so a Dha now peaks at about 0.42. Measured at t = 0.3 s: dry 0.4210, through mixer 0.4220 (0.2%); 8 stacked Dha 0.7173. Consequence: the tabla is about 7 dB quieter than before in the lead's demo; raise the rhythm bus gain there if it now sits too low under the tanpura.
+- Chromium's DynamicsCompressor squashes signal for roughly the first 100 ms after it is created (detector not settled): a Dha at t = 0 through a fresh Mixer came out at 0.28 instead of about 0.42. The new mixer tests therefore strike at t = 0.3 s, with a comment. In the app this only matters if a stroke plays within ~100 ms of constructing the Mixer; creating the Mixer at audio unlock (before the first stroke) avoids it.
+
+## TDD evidence
+
+RED after writing the tests:
+
+```
+× Tirakita is a phrase, not a simultaneous stroke   AssertionError: expected function to throw an error, but it didn't
+× TIRAKITA expands to te te ke te                    AssertionError: expected undefined to deeply equal [ 'te', 'te', 'ke', 'te' ]
+× a single full-velocity Dha passes the master path nearly unchanged   AssertionError: expected 0.467 to be less than 0.02
+Tests 3 failed | 40 passed (43)
+```
+
+(The limiter-params test passed at runtime even while the field was TS-private; making it public is what lets it typecheck.)
+After the trim and widened clip alone, the Dha test still failed (0.64 at t = 0, compressor warm-up plus real compression), which led to the two findings above.
+
+GREEN:
+
+```
+npm test              -> Test Files 9 passed (9), Tests 43 passed (43)
+npx eslint src tests  -> clean
+npm run build         -> built
+```

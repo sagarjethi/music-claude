@@ -35,6 +35,8 @@ Task 2: dispatched (base 4319bed, sonnet)
 Task 2: complete (commits 4319bed..92e9a85, review clean; bpm guard fix reviewed by lead)
 Note for Task 7: a throwing scheduler callback abandons the rest of that tick - wrap audio callbacks.
 Task 3: dispatched (base 92e9a85, opus)
-Task 3: implemented (commit 5664b0a, 39 tests pass); task review was STOPPED mid-run on 2026-12-06 at Sagar's request - re-run the Task 3 review first when resuming.
-Visual design pass (Fable 5.2): STOPPED mid-run. docs/design/ holds partial output (SVG assets, mockups.html); docs/design/visual-design.md was not yet written - finish it before Task 8.
-Resume point: Task 3 review, then Task 4.
+Lead: added quick demo src/demo/demo.ts (commit 253e647) at Sagar's request for a 5-minute demo; outside plan, unreviewed.
+Task 3 review: Needs fixes. Ruling: Tirakita is a phrase, not a simultaneous bol - remove it from bolToStrokes (throw RangeError) and expand it in the pattern/chart layer as te,te,ke,te over four sixteenths (Task 6/7) - bolToStrokes models simultaneous strokes only - small rework if a phrase API is wanted later.
+Fix round 1 dispatched to Task 3 implementer: Tirakita, clipper trim, noise comment, Object.hasOwn, compressor param test.
+Task 3: complete (commits 92e9a85..95164eb, review clean after fix round 1; parked: sample voices not scaled by HEADROOM - level-match when samples land)
+Visual design: complete (commit e9f583e). Zone ids: zone-dayan-rim/center/syahi, zone-baya-open/syahi, zone-dhol-bass/treble.

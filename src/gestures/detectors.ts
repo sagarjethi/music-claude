@@ -58,7 +58,11 @@ interface Smoothed {
 
 interface StrikeState {
   prev?: { y: number; t: number };
-  /** Peak downward speed of the current motion, once it passed the strike threshold. */
+  /** Consecutive frames above the strike speed; the motion is armed once this reaches strikeMinFastFrames. */
+  fastFrames: number;
+  /** Wrist y just before the first fast frame. */
+  startY: number;
+  /** Peak downward speed of the current motion. */
   peak: number;
   lastStrikeT: number;
 }
@@ -86,9 +90,11 @@ export class GestureEngine {
   private lastT = -Infinity;
 
   private readonly strikes: Record<Hand, StrikeState> = {
-    l: { peak: 0, lastStrikeT: -Infinity },
-    r: { peak: 0, lastStrikeT: -Infinity },
+    l: { fastFrames: 0, startY: 0, peak: 0, lastStrikeT: -Infinity },
+    r: { fastFrames: 0, startY: 0, peak: 0, lastStrikeT: -Infinity },
   };
+  /** Last filtered wrist positions, held briefly through dropouts for intensity. */
+  private readonly lastWrist: { l?: { p: Vec2; t: number }; r?: { p: Vec2; t: number } } = {};
   private level?: Level;
   private spread = false;
   private lastPresentT?: number;
@@ -159,6 +165,10 @@ export class GestureEngine {
     if (!this.absent && f.t - this.lastPresentT >= this.cfg.absenceMs) {
       this.absent = true;
       out.push({ type: "presence", present: false, t: f.t });
+      if (this.spread) {
+        this.spread = false;
+        out.push({ type: "spread", on: false, t: f.t });
+      }
     }
   }
 
@@ -168,6 +178,7 @@ export class GestureEngine {
     const wrist = sm.wrists[hand];
     if (!wrist) {
       s.prev = undefined;
+      s.fastFrames = 0;
       s.peak = 0;
       return;
     }
@@ -176,8 +187,15 @@ export class GestureEngine {
     if (!prev) return;
 
     const down = (wrist.y - prev.y) / ((f.t - prev.t) / 1000);
-    if (s.peak === 0) {
-      if (down >= this.cfg.strikeMinSpeed) s.peak = down;
+    if (s.fastFrames < this.cfg.strikeMinFastFrames) {
+      if (down < this.cfg.strikeMinSpeed) {
+        s.fastFrames = 0;
+        s.peak = 0;
+        return;
+      }
+      if (s.fastFrames === 0) s.startY = prev.y;
+      s.fastFrames++;
+      s.peak = Math.max(s.peak, down);
       return;
     }
     if (down > s.peak) {
@@ -187,7 +205,9 @@ export class GestureEngine {
     if (down >= s.peak * this.cfg.strikeEndRatio) return;
 
     const peak = s.peak;
+    s.fastFrames = 0;
     s.peak = 0;
+    if (wrist.y - s.startY < this.cfg.strikeMinTravel) return;
     if (f.t - s.lastStrikeT < this.cfg.strikeCooldownMs) return;
     s.lastStrikeT = f.t;
     out.push({
@@ -200,9 +220,19 @@ export class GestureEngine {
     });
   }
 
-  /** Mean wrist height: 0 below hips, 1 up to mid-torso, 2 up to shoulders, 3 above shoulders. */
+  /**
+   * Mean wrist height: 0 below hips, 1 up to mid-torso, 2 up to shoulders, 3 above shoulders. The first level is
+   * emitted once as soon as it can be computed (the initial state); after that only changes are emitted. A dropped
+   * wrist keeps its last filtered position for wristGraceMs so tracking dropouts do not move the level.
+   */
   private detectIntensity(s: Smoothed, out: Intent[]): void {
-    const ws = [s.wrists.l, s.wrists.r].filter((w): w is Vec2 => !!w);
+    const ws: Vec2[] = [];
+    for (const hand of HANDS) {
+      const w = s.wrists[hand];
+      if (w) this.lastWrist[hand] = { p: w, t: s.t };
+      const last = this.lastWrist[hand];
+      if (last && s.t - last.t <= this.cfg.wristGraceMs) ws.push(last.p);
+    }
     if (!s.shoulders || !s.hips || ws.length === 0) return;
     const y = ws.reduce((sum, w) => sum + w.y, 0) / ws.length;
     const shoulderY = mean(s.shoulders.l, s.shoulders.r).y;
@@ -226,7 +256,8 @@ export class GestureEngine {
   private detectSpread(s: Smoothed, out: Intent[]): void {
     const { l, r } = s.wrists;
     if (!l || !r || !s.shoulders) return;
-    const on = dist(l, r) > this.cfg.spreadRatio * dist(s.shoulders.l, s.shoulders.r);
+    const ratio = dist(l, r) / dist(s.shoulders.l, s.shoulders.r);
+    const on = this.spread ? ratio >= this.cfg.spreadOffRatio : ratio > this.cfg.spreadRatio;
     if (on === this.spread) return;
     this.spread = on;
     out.push({ type: "spread", on, t: s.t });
@@ -248,7 +279,11 @@ export class GestureEngine {
     }
   }
 
-  /** A pinch on either hand, held. A fist is not a pinch even when thumb and index touch. */
+  /**
+   * A pinch on either hand, held. Both hands share one hold: it starts when either hand pinches and re-arms only
+   * once neither does, so switching hands mid-pinch is one tihai. A fist is not a pinch even when thumb and
+   * index touch.
+   */
   private detectTihai(f: BodyFrame, out: Intent[]): void {
     const pinching = HANDS.some((h) => {
       const hand = f.hands[h];
@@ -296,8 +331,11 @@ export class GestureEngine {
     let dir: -1 | 1 | undefined;
     if (s.head) {
       const { l, r } = s.head.ears;
-      const deg = (Math.atan2(r.y - l.y, r.x - l.x) * 180) / Math.PI;
-      if (Math.abs(deg) > this.cfg.tiltMinDeg) dir = deg > 0 ? 1 : -1;
+      if (dist(l, r) >= this.cfg.tiltMinEarDistance) {
+        // abs(dx): crossed ears (a mislabeled or turned head) must not read as a 180 degree roll.
+        const deg = (Math.atan2(r.y - l.y, Math.abs(r.x - l.x)) * 180) / Math.PI;
+        if (Math.abs(deg) > this.cfg.tiltMinDeg) dir = deg > 0 ? 1 : -1;
+      }
     }
     if (dir !== this.tilt.dir) this.tilt = { fired: false, dir };
     if (dir !== undefined && held(this.tilt, true, s.t, this.cfg.tiltHoldMs)) out.push({ type: "tilt", dir, t: s.t });

@@ -12,6 +12,7 @@ export interface HandFrame {
 }
 
 export interface BodyFrame {
+  /** Timestamp in milliseconds. */
   t: number;
   present: boolean;
   head?: { nose: Vec2; leftEar: Vec2; rightEar: Vec2 };

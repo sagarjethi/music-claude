@@ -306,3 +306,82 @@ describe("GestureEngine idle", () => {
     expect(intents.map((i) => i.type)).toEqual(["intensity"]);
   });
 });
+
+describe("GestureEngine review fixes", () => {
+  const rng = (seed: number) => () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+
+  it.each([
+    [0.1, 1],
+    [0.15, 1],
+    [0.2, 1],
+    [0.1, 2],
+  ])("ignores a %s downward wrist outlier lasting %i frame(s)", (size, frames) => {
+    const REST: Vec2 = { x: 0.66, y: 0.46 };
+    const k0 = 30;
+    const intents = run(
+      seq(0, 3000, (ms) => {
+        const k = Math.round(ms / (1000 / FPS));
+        return { r: k >= k0 && k < k0 + frames ? { x: REST.x, y: REST.y + size } : REST };
+      }),
+    );
+    expect(ofType(intents, "strike")).toHaveLength(0);
+  });
+
+  it("emits no strikes for 20 s of +/-0.01 jitter with +/-0.08 glitches on 2% of frames", () => {
+    const rand = rng(1234);
+    const noisy = (p: Vec2): Vec2 => {
+      const glitch = rand() < 0.02 ? (rand() < 0.5 ? -0.08 : 0.08) : 0;
+      return { x: p.x + (rand() * 0.02 - 0.01), y: p.y + (rand() * 0.02 - 0.01) + glitch };
+    };
+    const frames = seq(0, 20000, () => ({ l: noisy(L_REST), r: noisy(R_REST) }));
+    expect(ofType(run(frames), "strike")).toHaveLength(0);
+  });
+
+  it("does not flicker spread when the wrists hover around 2.2 shoulder widths", () => {
+    // Shoulder width 0.22: 2.2x = 0.484. Alternate 0.47 / 0.50 apart.
+    let k = 0;
+    const frames = seq(0, 4000, () => {
+      const half = (k++ % 2 === 0 ? 0.47 : 0.5) / 2;
+      return { l: { x: 0.5 - half, y: 0.5 }, r: { x: 0.5 + half, y: 0.5 } };
+    });
+    expect(ofType(run(frames), "spread").length).toBeLessThanOrEqual(1);
+  });
+
+  it("holds a dropped wrist for intensity so dropouts do not change the level", () => {
+    // Left alone is below the hips (0); the mean with the right wrist is between mid-torso and shoulders (2).
+    let k = 0;
+    const frames = seq(0, 10000, () => ({ l: { x: 0.34, y: 0.8 }, r: k++ % 10 >= 7 ? undefined : { x: 0.66, y: 0.15 } }));
+    expect(ofType(run(frames), "intensity").map((i) => i.level)).toEqual([2]);
+  });
+
+  it("falls back to the present wrist after a long dropout", () => {
+    const frames = [
+      ...seq(0, 500, () => ({ l: { x: 0.34, y: 0.8 }, r: { x: 0.66, y: 0.15 } })),
+      ...seq(500, 1500, () => ({ l: { x: 0.34, y: 0.8 }, r: undefined })),
+    ];
+    expect(ofType(run(frames), "intensity").map((i) => i.level)).toEqual([2, 0]);
+  });
+
+  it("does not tilt when the ears are crossed or collapsed", () => {
+    const crossed = { nose: HEAD.nose, leftEar: { x: 0.55, y: 0.21 }, rightEar: { x: 0.45, y: 0.22 } };
+    const collapsed = { nose: HEAD.nose, leftEar: { x: 0.5, y: 0.2 }, rightEar: { x: 0.505, y: 0.21 } };
+    expect(ofType(run(seq(0, 2000, () => ({ head: crossed }))), "tilt")).toHaveLength(0);
+    expect(ofType(run(seq(0, 2000, () => ({ head: collapsed }))), "tilt")).toHaveLength(0);
+  });
+
+  it("turns spread off when the person leaves", () => {
+    const frames = [
+      ...seq(0, 500, () => ({ l: { x: 0.2, y: 0.5 }, r: { x: 0.8, y: 0.5 } })),
+      ...seq(500, 2500, () => ({ present: false })),
+    ];
+    const intents = run(frames).filter((i) => i.type === "spread" || i.type === "presence");
+    expect(intents.map((i) => (i.type === "spread" ? `spread ${i.on}` : `presence ${(i as { present: boolean }).present}`))).toEqual([
+      "spread true",
+      "presence false",
+      "spread false",
+    ]);
+  });
+});

@@ -8,14 +8,20 @@ export interface GestureConfig {
   filterBeta: number;
   filterDCutoff: number;
   /**
-   * Reference pixels per screen unit the filter works in. One-euro's beta is tuned for pixel speeds; applied
-   * to 0-1 coordinates, beta 0.02 barely raises the cutoff and a real strike is smoothed below the strike
-   * threshold with ~150 ms of lag.
+   * Reference pixels per screen unit the filter works in: points are multiplied by this before filtering and
+   * divided after, so minCutoff/beta/dCutoff are in reference-pixel units while every detection threshold stays
+   * in normalized screen units. One-euro's beta is tuned for pixel speeds; applied directly to 0-1 coordinates,
+   * beta 0.02 barely raises the 1 Hz cutoff and a real strike (raw peak ~3.5/s) is smoothed to ~1.1/s, below
+   * the strike threshold, with ~150 ms of lag. At 1000 the same strike peaks at ~2.75/s. Controller ruling.
    */
   filterUnitsPerScreen: number;
 
   /** Minimum peak downward wrist speed (screen heights/s) for a strike. */
   strikeMinSpeed: number;
+  /** Consecutive filtered frames that must exceed strikeMinSpeed, so a one-frame outlier is not a strike. */
+  strikeMinFastFrames: number;
+  /** Net downward wrist travel (screen heights) from motion start to the strike frame. */
+  strikeMinTravel: number;
   /** The strike fires when downward speed falls below this fraction of its peak. */
   strikeEndRatio: number;
   /** Peak speed that maps to strength 1. */
@@ -27,8 +33,13 @@ export interface GestureConfig {
   /** Distance a wrist must pass an intensity boundary by before the level changes. */
   intensityHysteresis: number;
 
-  /** Wrist distance over shoulder width that counts as arms spread. */
+  /** Wrist distance over shoulder width that turns spread on. */
   spreadRatio: number;
+  /** Wrist distance over shoulder width below which spread turns off again. */
+  spreadOffRatio: number;
+
+  /** How long intensity keeps using a dropped wrist's last filtered position before using the other wrist alone. */
+  wristGraceMs: number;
 
   /** Pinch (thumb-index / palm) below this, held, triggers a tihai. */
   pinchMax: number;
@@ -49,6 +60,8 @@ export interface GestureConfig {
   nodMaxPeriodMs: number;
 
   tiltMinDeg: number;
+  /** Ears closer than this (head turned side-on or lost) give no usable roll angle. */
+  tiltMinEarDistance: number;
   tiltHoldMs: number;
 }
 
@@ -59,6 +72,8 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   filterUnitsPerScreen: 1000,
 
   strikeMinSpeed: 1.6,
+  strikeMinFastFrames: 2,
+  strikeMinTravel: 0.06,
   strikeEndRatio: 0.3,
   strikeFullSpeed: 4,
   strikeOpenMin: 0.5,
@@ -67,6 +82,9 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   intensityHysteresis: 0.05,
 
   spreadRatio: 2.2,
+  spreadOffRatio: 2.0,
+
+  wristGraceMs: 500,
 
   pinchMax: 0.25,
   pinchHoldMs: 300,
@@ -83,5 +101,6 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   nodMaxPeriodMs: 900,
 
   tiltMinDeg: 12,
+  tiltMinEarDistance: 0.02,
   tiltHoldMs: 400,
 };

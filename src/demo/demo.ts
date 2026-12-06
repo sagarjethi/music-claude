@@ -6,8 +6,13 @@ import { createTanpuraVoice, type TanpuraVoice } from "../instruments/synth/tanp
 import { bolToStrokes, type Bol } from "../instruments/bols";
 import { loadArt, zoneAt, type Art } from "./art";
 import { playDhol, playManjira, playShehnaiPhrase } from "./voices";
+import { loadSamples, playSample } from "./samples";
+import { showRecordSheet, type Submit } from "./recordSheet";
+import { velocityGain } from "../instruments/voice";
 
-const W = 1080, H = 1920, BPM = 90, KEY = 277.18;
+const W = 1080, H = 1920, BPM = 90;
+/** Sa. Measured from the recorded dayan (fundamental about 262 Hz, overtones at 524 and 786 Hz), so the drone and melody match the real tabla. */
+const KEY = 261.63;
 const TALA = TALAS.teentaal;
 const BEAT = sixteenthDur(BPM) * 4;
 const THEKA: Bol[] = ["Dha", "Dhin", "Dhin", "Dha", "Dha", "Dhin", "Dhin", "Dha", "Dha", "Tin", "Tin", "Ta", "Ta", "Dhin", "Dhin", "Dha"];
@@ -76,7 +81,7 @@ export async function mountDemo(root: HTMLElement): Promise<void> {
         <p style="font-size:19px;line-height:1.5;opacity:.9">Step into a Pichwai lotus night and play the tabla, dhol and manjira with your hands. Flick a fingertip down onto a drum skin.</p>
         <button id="go" class="at-btn" style="font-size:24px;padding:16px 46px;background:${GOLD};color:#140B2E">Start with camera</button>
         <div style="margin-top:12px"><button id="touch" class="at-btn">No camera? Play with touch</button></div>
-        <p style="opacity:.65;font-size:14px;margin-top:18px">Your camera stays on your device. Nothing is uploaded.</p>
+        <p style="opacity:.65;font-size:14px;margin-top:18px">Your camera stays on your device. Nothing is uploaded unless you choose to submit a reel.</p>
         <p id="err" style="color:#FF6B6B"></p>
       </div>
     </div>
@@ -126,7 +131,24 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   await ctx.resume();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) void ctx.resume(); });
   const mixer = new Mixer(ctx);
-  const tabla = createTablaVoice(KEY);
+  const tablaSynth = createTablaVoice(KEY);
+  // Real recordings where we have them (public/samples, see LICENSES.md); synthesis covers the rest.
+  const bank = await loadSamples(ctx, {
+    ...Object.fromEntries(["na", "tin", "tun", "te", "ge", "ke"].map((k) => [`tabla:${k}`, `/samples/tabla/${k}.mp3`])),
+    "dhol:bass": "/samples/dhol/bass.mp3", "dhol:treble": "/samples/dhol/treble.mp3",
+    "manjira:ching": "/samples/manjira/ching.mp3",
+  });
+  const tabla = {
+    play: (_c: BaseAudioContext, out: AudioNode, t: number, stroke: string, v: number) => {
+      if (!playSample(ctx, out, bank, `tabla:${stroke}`, t, velocityGain(v) * 1.1)) tablaSynth.play(ctx, out, t, stroke, v);
+    },
+  };
+  const dhol = (out: AudioNode, t: number, head: "bass" | "treble", v: number) => {
+    if (!playSample(ctx, out, bank, `dhol:${head}`, t, velocityGain(v))) playDhol(ctx, out, t, head, v);
+  };
+  const manjira = (out: AudioNode, t: number, v: number) => {
+    if (!playSample(ctx, out, bank, "manjira:ching", t, velocityGain(v) * 0.8)) playManjira(ctx, out, t, v);
+  };
 
   const [backdrop, tablaArt, dholArt, tanpuraArt, shehnaiArt, stream] = await Promise.all([
     loadArt("/art/backdrop-baithak.svg"), loadArt("/art/tabla-pair.svg"), loadArt("/art/dhol.svg"),
@@ -188,7 +210,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   let lastManjira = -9, lastShehnai = -9, lastSamCycle = -1, samFlash = -9;
 
   // Play-along state. Camera hits arrive later than the motion that made them, so they are judged earlier.
-  const latency = stream ? 0.09 : 0.02;
+  // Gesture times are measured from the camera's capture timestamp, so only the residual tracking jitter remains.
+  const latency = stream ? 0.03 : 0;
   let chart: ChartNote[] | null = null;
   let streak = 0, bestStreak = 0;
   let result: Result | null = null;
@@ -198,9 +221,9 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const st = JUDGE_STYLE[j];
     pops.push({ x: W / 2, y: 990, t0: performance.now(), text: streak > 2 && j !== "miss" ? `${st.text} x${streak}` : st.text, sub: st.sub, color: st.color });
   };
-  const judgeHit = (zone: string, now: number) => {
+  const judgeHit = (zone: string, gestureT: number) => {
     if (!chart) return;
-    const hitT = now - latency;
+    const hitT = gestureT - latency;
     let best: ChartNote | null = null;
     for (const n of chart) {
       if (n.result || n.zone !== zone || Math.abs(n.t - hitT) > GOOD) continue;
@@ -218,6 +241,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     result = { grade, acc, best: bestStreak, perfect, good, miss, t0: performance.now() };
     chart = null;
     paBtn.setAttribute("aria-pressed", "false");
+    // A recorded run ends on its result card.
+    if (rec) { const r = rec; setTimeout(() => { if (r.state === "recording") r.stop(); }, 4000); }
   };
 
   // Buttons.
@@ -261,7 +286,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
         if (mode === "tabla") {
           for (const s of bolToStrokes(THEKA[beat] ?? "-")) tabla.play(ctx, mixer.bus("rhythm"), t, s, beat === 0 ? 0.75 : 0.45);
         } else {
-          playDhol(ctx, mixer.bus("rhythm"), t, beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", beat === 0 ? 0.8 : 0.5);
+          dhol(mixer.bus("rhythm"), t, beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", beat === 0 ? 0.8 : 0.5);
         }
       }
       if (beat === 0 && shehnaiOn) { playShehnaiPhrase(ctx, mixer.bus("melody"), t, KEY, BEAT); lastShehnai = t; }
@@ -283,12 +308,17 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const chunks: Blob[] = [];
     const r = new MediaRecorder(out, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
     r.ondataavailable = (e) => chunks.push(e.data);
+    let playedAlong = chart !== null;
+    const stopTimer = setInterval(() => { if (chart) playedAlong = true; }, 500);
     r.onstop = () => {
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(new Blob(chunks, { type: r.mimeType }));
-      a.download = `airtaal.${r.mimeType.includes("mp4") ? "mp4" : "webm"}`;
-      a.click();
+      clearInterval(stopTimer);
       rec = null; recBtn.textContent = "● Record";
+      const finished = result && result.t0 >= recStarted ? result : null;
+      showRecordSheet(new Blob(chunks, { type: r.mimeType }), {
+        mode: playedAlong || finished ? "playalong" : "jam",
+        template: mode === "tabla" ? "Classical Baithak - Tabla" : "Classical Baithak - Dhol",
+        ...(finished ? { grade: finished.grade, accuracy: Math.round(finished.acc * 100) } : {}),
+      }, submitToGallery);
     };
     r.start(250); rec = r; recStarted = performance.now(); recBtn.textContent = "■ Stop";
     setTimeout(() => { if (r.state === "recording") r.stop(); }, 30_000);
@@ -330,16 +360,28 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   };
 
   let lastAnyHit = -1e9;
-  const strike = (x: number, y: number, vel: number) => {
+  const D16 = sixteenthDur(BPM);
+  /**
+   * `at` is the audio-clock time the gesture actually happened (from the camera capture or pointer
+   * timestamp). The first hit plays at once and becomes Sam. Later hits snap to the NEAREST sixteenth of
+   * the gesture time, so a hit is never pushed a whole grid step late; if that grid point has already
+   * passed by more than 30 ms, the next one is used.
+   */
+  const strike = (x: number, y: number, vel: number, gestureAt?: number) => {
     const now = ctx.currentTime;
+    const gestureT = Math.min(now, gestureAt ?? now);
     lastAnyHit = performance.now();
-    /** The first hit plays at once and becomes Sam; later hits snap to the beat grid. */
-    const when = (): number => (wake() ? now : nextSixteenthTime(now, start, BPM));
+    const when = (): number => {
+      if (wake()) return now;
+      const grid = start + Math.round((gestureT - start) / D16) * D16;
+      if (grid >= now) return grid;
+      return now - grid < 0.03 ? now : nextSixteenthTime(now, start, BPM);
+    };
     // Manjira.
     if (Math.hypot(x - MANJIRA.x, y - MANJIRA.y) < MANJIRA.r) {
       if (now - lastManjira < 0.15) return;
       lastManjira = now;
-      playManjira(ctx, mixer.bus("player"), when(), Math.min(1, vel));
+      manjira(mixer.bus("player"), when(), Math.min(1, vel));
       pops.push({ x: MANJIRA.x, y: MANJIRA.y - 150, t0: performance.now(), text: "Ching", sub: "चिंग", color: CREAM });
       burst(MANJIRA.x, MANJIRA.y, 10, GOLD);
       return;
@@ -365,9 +407,9 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const snapped = when();
     const t = chart ? now : snapped;
     const v = Math.min(1, Math.max(0.35, vel));
-    judgeHit(z.id, now);
+    judgeHit(z.id, gestureT);
     if (mode === "tabla") tabla.play(ctx, mixer.bus("player"), t, ZONE_STROKE[z.id] ?? "na", v);
-    else playDhol(ctx, mixer.bus("player"), t, z.id === "zone-dhol-bass" ? "bass" : "treble", v);
+    else dhol(mixer.bus("player"), t, z.id === "zone-dhol-bass" ? "bass" : "treble", v);
     const info = ZONE_SOUND[z.id];
     const color = info?.color ?? GOLD;
     ripples.push({ p, zone: z.id, lx: l.x, ly: l.y, t0: performance.now(), color });
@@ -389,14 +431,74 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const scale = Math.min(r.width / W, r.height / H);
     const x = (e.clientX - r.left - (r.width - W * scale) / 2) / scale;
     const y = (e.clientY - r.top - (r.height - H * scale) / 2) / scale;
-    strike(x, y, 0.8);
+    strike(x, y, 0.8, ctx.currentTime - Math.max(0, performance.now() - e.timeStamp) / 1000);
   });
 
   // Ambient fireflies over the pond.
   const flies = Array.from({ length: 40 }, () => ({ x: Math.random() * W, y: 500 + Math.random() * 1300, p: Math.random() * 6, s: 0.4 + Math.random() }));
 
-  const prev = new Map<number, { x: number; y: number; t: number }>();
-  const trails = new Map<number, { x: number; y: number }[]>();
+  /**
+   * Per-hand strike detector, run once per NEW camera frame (requestVideoFrameCallback), with velocity
+   * measured between capture timestamps. A strike fires on a fast downward flick that lands in a zone; the
+   * hand then has to slow down or lift (re-arm) before it can strike again, so one flick is one stroke.
+   */
+  interface HandTrack { x: number; y: number; capMs: number; armed: boolean; trail: { x: number; y: number }[] }
+  const tracks = new Map<string, HandTrack>();
+  const STRIKE_VY = 1300, REARM_VY = 250;
+  let handsVisible = 0;
+  const processHands = (landmarks: { x: number; y: number }[][], labels: string[], capMs: number) => {
+    const seen = new Set<string>();
+    landmarks.forEach((lm, i) => {
+      const tip = lm[8];
+      if (!tip) return;
+      const key = labels[i] ?? String(i);
+      seen.add(key);
+      const { x, y } = toStage(tip.x, tip.y);
+      const tr = tracks.get(key);
+      if (!tr) { tracks.set(key, { x, y, capMs, armed: true, trail: [{ x, y }] }); return; }
+      const dt = (capMs - tr.capMs) / 1000;
+      if (dt > 0.004 && dt < 0.25) {
+        const vy = (y - tr.y) / dt;
+        if (vy < REARM_VY) tr.armed = true;
+        if (tr.armed && vy > STRIKE_VY) {
+          // Test the current point and the midpoint of the move, so a fast flick cannot jump over a thin rim.
+          const atAudio = ctx.currentTime - Math.max(0, performance.now() - capMs) / 1000;
+          const vel = Math.min(1, 0.45 + (vy - STRIKE_VY) / 2600);
+          const before = lastAnyHit;
+          strike(x, y, vel, atAudio);
+          if (lastAnyHit === before) strike((x + tr.x) / 2, (y + tr.y) / 2, vel, atAudio);
+          tr.armed = false;
+        }
+      }
+      tr.x = x; tr.y = y; tr.capMs = capMs;
+      tr.trail.push({ x, y }); if (tr.trail.length > 14) tr.trail.shift();
+    });
+    for (const k of [...tracks.keys()]) if (!seen.has(k)) tracks.delete(k);
+    handsVisible = seen.size;
+  };
+  if (stream && hands) {
+    const handsTask = hands;
+    let lastMediaTime = -1;
+    const onFrame = (capMs: number) => {
+      const ts = performance.now();
+      const res = handsTask.detectForVideo(video, ts);
+      processHands(res.landmarks, res.handedness.map((h) => h[0]?.categoryName ?? ""), capMs);
+      if (segmenter) segmenter.segmentForVideo(video, ts, onSeg);
+    };
+    if (typeof video.requestVideoFrameCallback === "function") {
+      const tick = (_n: number, meta: VideoFrameCallbackMetadata) => {
+        onFrame(meta.captureTime ?? meta.expectedDisplayTime);
+        video.requestVideoFrameCallback(tick);
+      };
+      video.requestVideoFrameCallback(tick);
+    } else {
+      const poll = () => {
+        if (video.readyState >= 2 && video.currentTime !== lastMediaTime) { lastMediaTime = video.currentTime; onFrame(performance.now()); }
+        requestAnimationFrame(poll);
+      };
+      requestAnimationFrame(poll);
+    }
+  }
   let lastT = performance.now();
 
   const drawPlaced = (p: Placed, bounce = 0) => {
@@ -411,8 +513,6 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     lastT = now;
     if (video.videoWidth && cam.w !== video.videoWidth * cam.s) layoutCamera();
     const ready = stream !== null && video.readyState >= 2;
-    const handRes = ready && hands ? hands.detectForVideo(video, now) : null;
-    if (ready && segmenter) segmenter.segmentForVideo(video, now, onSeg);
 
     const live = clockOn();
     const pos = live ? posAt(Math.max(ctx.currentTime, start), start, BPM, TALA) : { cycle: 0, beat: -1, sixteenth: 0 };
@@ -564,24 +664,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     g.restore();
 
     // 9. Hands: glowing diya fingertips with trails; strikes on fast downward flicks.
-    const seen = new Set<number>();
-    handRes?.landmarks.forEach((lm, i) => {
-      const tip = lm[8];
-      if (!tip) return;
-      seen.add(i);
-      const { x, y } = toStage(tip.x, tip.y);
-      const pr = prev.get(i);
-      if (pr && now > pr.t) {
-        const vy = (y - pr.y) / ((now - pr.t) / 1000);
-        if (vy > 1500) strike(x, y, vy / 3800);
-      }
-      prev.set(i, { x, y, t: now });
-      const tr = trails.get(i) ?? [];
-      tr.push({ x, y }); if (tr.length > 14) tr.shift();
-      trails.set(i, tr);
-    });
-    for (const id of [...trails.keys()]) if (!seen.has(id)) { trails.delete(id); prev.delete(id); }
-    for (const tr of trails.values()) {
+    for (const { trail: tr } of tracks.values()) {
       for (let j = 1; j < tr.length; j++) {
         const a = tr[j - 1]!, b = tr[j]!;
         g.strokeStyle = `rgba(255,190,90,${(j / tr.length) * 0.8})`; g.lineWidth = (j / tr.length) * 16; g.lineCap = "round";
@@ -668,7 +751,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     // 13. Title, hint and watermark.
     g.textAlign = "left"; g.fillStyle = GOLD; g.font = "700 44px Georgia, serif"; g.fillText("AirTaal", 48, 100);
     g.fillStyle = hexA(CREAM, 0.8); g.font = "600 20px system-ui"; g.fillText("music-orchestra-team.vercel.app", 50, 130);
-    if (!chart && !handRes?.landmarks.length && performance.now() - lastAnyHit > 6000) {
+    if (!chart && handsVisible === 0 && performance.now() - lastAnyHit > 6000) {
       g.textAlign = "center"; g.fillStyle = hexA(CREAM, 0.9); g.font = "600 32px system-ui";
       g.lineWidth = 6; g.strokeStyle = "rgba(20,11,46,.7)";
       const hint = stream ? "Raise your hands, then flick a finger down onto a drum" : "Tap the drums, the manjira or the shehnai";
@@ -707,6 +790,9 @@ function drawResult(g: CanvasRenderingContext2D, r: Result, k: number): void {
   g.fillStyle = hexA(CREAM, 0.7); g.font = "600 24px system-ui"; g.fillText("AirTaal · music-orchestra-team.vercel.app", W / 2, y + 590);
   g.restore();
 }
+
+/** Uploads a reel to the public gallery. Set once the gallery client exists; null hides the submit form. */
+const submitToGallery: Submit | null = null;
 
 /** "#RRGGBB" plus alpha to an rgba() string. */
 function hexA(hex: string, a: number): string {

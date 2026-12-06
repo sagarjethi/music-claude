@@ -13,6 +13,8 @@ import { BHUPALI, nextPhrase, playDhol, playManjira, playShehnaiPhrase } from ".
 import { loadSamples, SamplePlayer, type Source } from "./samples";
 import { showRecordSheet, type Submit } from "./recordSheet";
 import { velocityGain } from "../instruments/voice";
+import { createUi, type Instrument, type ToggleName, type Ui } from "./ui";
+import type { Fx3D, HitKind } from "./fx3d";
 
 const W = 1080, H = 1920;
 /** Starting tempo; the clock then follows the player (see TempoFollower). */
@@ -50,7 +52,6 @@ const toLocal = (p: Placed, x: number, y: number) => ({ x: (x - p.x) / p.s, y: (
 
 interface Ripple { p: Placed; zone: string; lx: number; ly: number; t0: number; color: string }
 interface Pop { x: number; y: number; t0: number; text: string; sub: string; color: string }
-interface Petal { x: number; y: number; vx: number; vy: number; rot: number; vr: number; life: number; size: number; color: string }
 
 const MANJIRA = { x: 930, y: 905, r: 120 };
 /** Dhol chaal over 8 sixteenths (two beats): [offset, head, velocity]. */
@@ -87,58 +88,39 @@ const SHEHNAI_BOX = { x: 740, y: 470, w: 290, h: 118 };
 /** The clean niche the player stands in. */
 const NICHE = { x: 220, y: 470, w: 640, h: 760 };
 
+/** What the dock drives. run() fills these in once the stage exists. */
+interface Controls {
+  setInstrument(i: Instrument): void;
+  toggle(name: ToggleName): boolean;
+  cycleMelody(): string;
+  record(): void;
+}
+
 export async function mountDemo(root: HTMLElement): Promise<void> {
+  // .at-btn is still used by the record sheet.
   root.innerHTML = `
     <style>
       .at-btn{font:600 16px/1 system-ui;padding:12px 18px;border-radius:999px;border:1.5px solid ${GOLD};background:rgba(20,11,46,.78);color:${CREAM};cursor:pointer;backdrop-filter:blur(6px)}
       .at-btn[aria-pressed=true]{background:${GOLD};color:#140B2E}
-      .at-rec{background:#D62839;border-color:#D62839;color:#fff}
     </style>
-    <div id="start" style="position:fixed;inset:0;z-index:2;display:grid;place-items:center;background:radial-gradient(ellipse at 50% 35%,#2B1A5E,#0B0618 70%);color:${CREAM};font-family:system-ui;text-align:center;padding:24px">
-      <div style="max-width:520px">
-        <div style="font-size:15px;letter-spacing:.3em;color:${GOLD}">ताल · RHYTHM IN THE AIR</div>
-        <h1 style="font-size:76px;margin:.15em 0;color:${GOLD};font-family:Georgia,serif">AirTaal</h1>
-        <p style="font-size:19px;line-height:1.5;opacity:.9">Step into a Pichwai lotus night and play the tabla, dhol and manjira with your hands. Flick a fingertip down onto a drum skin.</p>
-        <button id="go" class="at-btn" style="font-size:24px;padding:16px 46px;background:${GOLD};color:#140B2E">Start with camera</button>
-        <div style="margin-top:12px"><button id="touch" class="at-btn">No camera? Play with touch</button></div>
-        <p style="opacity:.65;font-size:14px;margin-top:18px">Your camera stays on your device. Nothing is uploaded unless you choose to submit a reel.</p>
-        <p style="opacity:.55;font-size:12px"><a href="/credits.html" style="color:inherit">Sound credits</a> · <a href="/gallery" style="color:inherit">Gallery</a></p>
-        <p id="err" style="color:#FF6B6B"></p>
-      </div>
-    </div>
-    <div style="height:100vh;display:flex;flex-direction:column;background:#0B0618">
-    <canvas id="c" width="${W}" height="${H}" style="flex:1;min-height:0;width:100%;object-fit:contain;display:block"></canvas>
-    <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:8px;padding:10px">
-      <button class="at-btn" data-mode="tabla" aria-pressed="true">Tabla</button>
-      <button class="at-btn" data-mode="dhol" aria-pressed="false">Dhol</button>
-      <button class="at-btn" id="tanpura" aria-pressed="false">Tanpura</button>
-      <button class="at-btn" id="theka" aria-pressed="false">Theka</button>
-      <button class="at-btn" id="playalong" aria-pressed="false">Play-along</button>
-      <button class="at-btn" id="melody" aria-pressed="false">Melody: Off</button>
-      <button class="at-btn" id="loop" aria-pressed="false">Loop</button>
-      <button class="at-btn" id="follow" aria-pressed="true">Follow tempo</button>
-      <button class="at-btn" id="answer" aria-pressed="true">Accompany</button>
-      <button class="at-btn at-rec" id="rec">● Record</button>
-    </div>
+    <div id="shell" style="height:100vh;height:100dvh;display:flex;flex-direction:column;background:#0B0618">
+      <canvas id="c" width="${W}" height="${H}" style="flex:1;min-height:0;width:100%;object-fit:contain;display:block;touch-action:manipulation"></canvas>
     </div>`;
   const canvas = root.querySelector<HTMLCanvasElement>("#c")!;
-  const begin = async (btn: HTMLButtonElement, useCamera: boolean) => {
-    btn.disabled = true;
-    try {
-      await run(root, canvas, useCamera);
-      root.querySelector<HTMLDivElement>("#start")!.remove();
-    } catch (err) {
-      btn.disabled = false;
-      const msg = err instanceof DOMException && err.name === "NotAllowedError"
-        ? "Camera access was blocked. Allow the camera in your browser and press Start again."
-        : `Could not start: ${(err as Error).message}`;
-      root.querySelector("#err")!.textContent = msg;
-    }
-  };
-  const go = root.querySelector<HTMLButtonElement>("#go")!;
-  const touch = root.querySelector<HTMLButtonElement>("#touch")!;
-  go.onclick = () => void begin(go, true);
-  touch.onclick = () => void begin(touch, false);
+  const shell = root.querySelector<HTMLElement>("#shell")!;
+  const ctl: Controls = { setInstrument: () => {}, toggle: () => false, cycleMelody: () => "Off", record: () => {} };
+  const ui: Ui = createUi(shell, {
+    start: (mode) => run(canvas, mode === "camera", ui, ctl),
+    setInstrument: (i) => ctl.setInstrument(i),
+    toggle: (name) => ctl.toggle(name),
+    cycleMelody: () => ctl.cycleMelody(),
+    record: () => ctl.record(),
+  });
+  ui.mountDock();
+  // Tempo following and the accompanist are on from the start.
+  ui.setPressed("follow", true);
+  ui.setPressed("accompany", true);
+  ui.showStart();
 }
 
 /** getUserMedia can wait forever when a browser blocks the prompt; give up after a while. */
@@ -149,8 +131,10 @@ function openCamera(): Promise<MediaStream> {
   ]);
 }
 
-async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: boolean): Promise<void> {
+async function run(canvas: HTMLCanvasElement, useCamera: boolean, ui: Ui, ctl: Controls): Promise<void> {
   const g = canvas.getContext("2d")!;
+  // The 3D effects layer (Three.js) loads beside the samples and art; null when WebGL2 is missing.
+  const fxReady: Promise<Fx3D | null> = import("./fx3d").then((m) => m.createFx3D({ quality: "high", niche: NICHE })).catch(() => null);
   const ctx = new AudioContext();
   await ctx.resume();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) void ctx.resume(); });
@@ -210,6 +194,22 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     return input;
   };
   const bayaBus = { player: bayaOut(mixer.bus("player")), backing: bayaOut(mixer.bus("rhythm")) };
+  // Live levels of what the player is making, for the effects that radiate from their body.
+  const meter = (node: AudioNode) => {
+    const an = new AnalyserNode(ctx, { fftSize: 256 });
+    node.connect(an);
+    const buf = new Float32Array(an.fftSize);
+    return (gain: number): number => {
+      an.getFloatTimeDomainData(buf);
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) { const v = Math.abs(buf[i]!); if (v > peak) peak = v; }
+      return Math.min(1, peak * gain);
+    };
+  };
+  const meters = { player: meter(mixer.bus("player")), baya: meter(bayaBus.player), drone: meter(mixer.bus("drone")), melody: meter(mixer.bus("melody")) };
+  const levels = { dayan: 0, baya: 0, drone: 0, melody: 0, manjira: 0 };
+  /** What the player struck last: the player bus level is credited to that voice. */
+  let lastPlayerVoice: "dayan" | "baya" | "manjira" = "dayan";
   /** Backing tihai: "Dha Tete Dha -" three times, the last Dha landing exactly on Sam at `samAt`. */
   const playTihaiTo = (samAt: number) => {
     const d = sixteenthDur(bpm);
@@ -255,10 +255,11 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     if (!player.play(mixer.bus("player"), "manjira:ching", t, velocityGain(v) * 0.8, { group: "manjira" })) playManjira(ctx, mixer.bus("player"), t, v);
   };
 
-  const [backdrop, tablaArt, dholArt, tanpuraArt, shehnaiArt, stream] = await Promise.all([
+  const [backdrop, tablaArt, dholArt, tanpuraArt, shehnaiArt, stream, fx] = await Promise.all([
     loadArt("/art/backdrop-baithak.svg"), loadArt("/art/tabla-pair.svg"), loadArt("/art/dhol.svg"),
     loadArt("/art/tanpura.svg"), loadArt("/art/shehnai.svg"),
     useCamera ? openCamera() : Promise.resolve(null),
+    fxReady,
   ]);
   const video = document.createElement("video");
   let hands: HandLandmarker | null = null;
@@ -304,7 +305,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const now = ctx.currentTime;
     lastPlayed = now;
     const fresh = !clockOn();
-    if (fresh) { start = now; nextBeat = now + beatLen(); lastSamCycle = 0; samFlash = performance.now(); }
+    if (fresh) { start = now; nextBeat = now + beatLen(); lastSamCycle = 0; samFlash = performance.now(); fx?.beat(0, true); }
     return fresh;
   };
   const setDrone = (on: boolean) => {
@@ -327,7 +328,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   const flash = new Map<string, number>();
   const ripples: Ripple[] = [];
   const pops: Pop[] = [];
-  const petals: Petal[] = [];
+  /** Playing density, 0..1: each stroke adds to it and it drains over about two seconds. */
+  let energy = 0;
   let lastManjira = -9, lastShehnai = -9, lastSamCycle = -1, samFlash = -9;
 
   // Play-along state. Camera hits arrive later than the motion that made them, so they are judged earlier.
@@ -336,7 +338,9 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   let chart: ChartNote[] | null = null;
   let streak = 0, bestStreak = 0;
   let result: Result | null = null;
-  const judge = (j: Judgment) => {
+  const judge = (j: Judgment, zone: string) => {
+    const at = ZONE_LABEL_AT[zone];
+    if (at) fx?.judge(TABLA.x + at[0] * TABLA.s, TABLA.y + at[1] * TABLA.s - 60, j);
     streak = j === "miss" ? 0 : streak + 1;
     bestStreak = Math.max(bestStreak, streak);
     const st = JUDGE_STYLE[j];
@@ -352,7 +356,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     }
     if (!best) return;
     best.result = Math.abs(best.t - hitT) <= PERFECT ? "perfect" : "good";
-    judge(best.result);
+    judge(best.result, best.zone);
   };
   const finishChart = (notes: ChartNote[]) => {
     const count = (j: Judgment) => notes.filter((n) => n.result === j).length;
@@ -361,22 +365,28 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const grade = acc >= 0.95 ? "S" : acc >= 0.85 ? "A" : acc >= 0.7 ? "B" : "C";
     result = { grade, acc, best: bestStreak, perfect, good, miss, t0: performance.now() };
     chart = null;
-    paBtn.setAttribute("aria-pressed", "false");
+    ui.setPressed("playalong", false);
     // A recorded run ends on its result card.
     if (rec) { const r = rec; setTimeout(() => { if (r.state === "recording") r.stop(); }, 4000); }
   };
 
-  // Buttons.
-  const modeBtns = [...root.querySelectorAll<HTMLButtonElement>("[data-mode]")];
-  modeBtns.forEach((b) => (b.onclick = () => {
-    mode = b.dataset.mode as Mode;
-    modeBtns.forEach((o) => o.setAttribute("aria-pressed", String(o === b)));
-  }));
-  const toggle = (id: string, set: (v: boolean) => void) => {
-    const b = root.querySelector<HTMLButtonElement>(id)!;
-    b.onclick = () => { const v = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(v)); set(v); };
+  // Dock controls. Each toggle returns its new state; the dock shows what it is told.
+  const toggles: Record<ToggleName, () => boolean> = {
+    tanpura: () => { const on = !drone; setDrone(on); if (on) wake(); return on; },
+    theka: () => { theka = !theka; if (theka) wake(); return theka; },
+    accompany: () => (answering = !answering),
+    follow: () => { follow = !follow; if (!follow) tempo.reset(bpm); return follow; },
+    loop: () => {
+      if (looper.state === "off") { wake(); looper.arm(); } else looper.clear();
+      refreshLoopBtn();
+      return looper.state !== "off";
+    },
+    playalong: () => {
+      if (chart) { chart = null; return false; }
+      startPlayAlong();
+      return true;
+    },
   };
-  toggle("#theka", (v) => { theka = v; if (v) wake(); });
 
   // Loop with overdub (positions in sixteenths, so a loop keeps its groove if the tempo moves),
   // tempo following, and an accompanist that answers the player.
@@ -390,20 +400,21 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   let thekaLevel: 0 | 1 | 2 | 3 = 1;
   let thekaScheduledTo = -Infinity;
   let lastTempoApply = -Infinity;
-  const loopBtn = root.querySelector<HTMLButtonElement>("#loop")!;
+  let toastedBpm = START_BPM;
+  let loopShown = "";
   const refreshLoopBtn = () => {
     const st = looper.state;
-    loopBtn.textContent = st === "off" ? "Loop" : st === "armed" ? "Loop: from Sam" : st === "recording" ? "Loop: recording" : `Loop: ${looper.layerCount} layer${looper.layerCount === 1 ? "" : "s"} · clear`;
-    loopBtn.setAttribute("aria-pressed", String(st !== "off"));
+    const label = st === "off" ? "Loop" : st === "armed" ? "Armed" : st === "recording" ? "Rec" : `${looper.layerCount} layer${looper.layerCount === 1 ? "" : "s"}`;
+    if (label === loopShown) return;
+    const wasOff = loopShown === "" || loopShown === "Loop";
+    loopShown = label;
+    ui.setLabel("loop", label);
+    ui.setPressed("loop", st !== "off");
+    if (st === "armed") ui.toast("Loop starts recording on the next Sam", 0);
+    else if (st === "recording") ui.toast("Loop recording: play one cycle", 0);
+    else if (st === "playing") ui.toast(looper.layerCount > 1 ? `Loop: ${looper.layerCount} layers. Press Loop to clear` : "Loop playing. Play over it to add a layer");
+    else if (!wasOff) ui.toast("Loop cleared");
   };
-  loopBtn.onclick = () => {
-    if (looper.state === "playing" || looper.state === "recording") looper.clear();
-    else if (looper.state === "armed") looper.clear();
-    else { wake(); looper.arm(); }
-    refreshLoopBtn();
-  };
-  toggle("#follow", (v) => { follow = v; if (!v) tempo.reset(bpm); });
-  toggle("#answer", (v) => (answering = v));
   const absPosAt = (t: number) => (t - start) / sixteenthDur(bpm);
   /** Plays a recorded loop event (or an accompanist note) as backing, so the player's live strokes still win. */
   const replay = (instrument: string, stroke: string, t: number, vel: number) => {
@@ -419,7 +430,10 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     refreshLoopBtn();
     if (follow && !chart && looper.state === "off" && !theka) {
       tempo.onHit(gestureT);
-      if (tempo.locked && gestureT - lastTempoApply > beatLen()) { setTempo(tempo.bpm); lastTempoApply = gestureT; }
+      if (tempo.locked && gestureT - lastTempoApply > beatLen()) {
+        setTempo(tempo.bpm); lastTempoApply = gestureT;
+        if (Math.abs(bpm - toastedBpm) >= 4) { toastedBpm = bpm; ui.toast(`Following your tempo: ${Math.round(bpm)} BPM`); }
+      }
     }
     if (answering) for (const r of accompanist.onPlayerHit({ t: gestureT, pos: ((absPosAt(t) % CYCLE16) + CYCLE16) % CYCLE16, strokes, vel })) react(r);
   };
@@ -435,29 +449,25 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       playTihaiTo(lead < 16 * sixteenthDur(bpm) ? r.at + CYCLE16 * sixteenthDur(bpm) : r.at);
     }
   };
-  const thekaBtn = root.querySelector<HTMLButtonElement>("#theka")!;
-  const paBtn = root.querySelector<HTMLButtonElement>("#playalong")!;
-  toggle("#playalong", (on) => {
-    if (!on) { chart = null; return; }
-    mode = "tabla";
-    modeBtns.forEach((o) => o.setAttribute("aria-pressed", String(o.dataset.mode === "tabla")));
-    theka = true; thekaBtn.setAttribute("aria-pressed", "true");
+  const startPlayAlong = () => {
+    mode = "tabla"; ui.setPressed("tabla", true);
+    theka = true; ui.setPressed("theka", true);
     wake();
     // Starts at the next section at least 2.5 s away; each target follows the theka at its place in the cycle.
     const first = nextVibhagTime(ctx.currentTime + 2.5, start, bpm, TALA);
     const firstBeat = posAt(first, start, bpm, TALA).beat;
     chart = Array.from({ length: 16 * CHART_CYCLES }, (_, i) => ({ t: first + i * beatLen(), zone: CHART_ZONES[(firstBeat + i) % 16]!, result: null }));
     streak = 0; bestStreak = 0; result = null;
-  });
-  const melodyBtn = root.querySelector<HTMLButtonElement>("#melody")!;
-  melodyBtn.onclick = () => {
+    ui.toast("Hit each ring as it closes");
+  };
+  ctl.setInstrument = (i) => { mode = i; };
+  ctl.toggle = (name) => toggles[name]();
+  ctl.cycleMelody = () => {
     const order: (MelodyInst | null)[] = [null, "shehnai", "sitar", "piano"];
     melody = order[(order.indexOf(melody) + 1) % order.length] ?? null;
-    melodyBtn.textContent = `Melody: ${melody ? melody[0]!.toUpperCase() + melody.slice(1) : "Off"}`;
-    melodyBtn.setAttribute("aria-pressed", String(melody !== null));
     if (melody) wake();
+    return melody ? melody[0]!.toUpperCase() + melody.slice(1) : "Off";
   };
-  toggle("#tanpura", (v) => { setDrone(v); if (v) wake(); });
 
   // Backing: theka on the active drum, shehnai phrase on every Sam.
   let nextBeat = Infinity;
@@ -504,7 +514,10 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       const { beat, cycle } = posAt(t, start, bpm, TALA);
       if (beat === 0) { looper.onCycleStart(cycle); refreshLoopBtn(); }
       if ((beat === 0 || beat === 8) && melody) { playPhrase(melody, t, beatLen(), "backing"); lastShehnai = t; }
-      if (beat === 0 && cycle !== lastSamCycle) { lastSamCycle = cycle; setTimeout(() => (samFlash = performance.now()), Math.max(0, (t - ctx.currentTime) * 1000)); }
+      const fresh = beat === 0 && cycle !== lastSamCycle;
+      if (fresh) lastSamCycle = cycle;
+      // The clock's very first Sam was already shown by wake().
+      if (beat !== 0 || fresh) setTimeout(() => { if (beat === 0) samFlash = performance.now(); fx?.beat(beat, beat === 0); }, Math.max(0, (t - ctx.currentTime) * 1000));
       nextBeat += beatLen();
     }
   }, 50);
@@ -512,9 +525,9 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   // Recording: the canvas plus the mixed audio, as one clip.
   let rec: MediaRecorder | null = null;
   let recStarted = 0;
-  const recBtn = root.querySelector<HTMLButtonElement>("#rec")!;
-  if (typeof MediaRecorder === "undefined") { recBtn.disabled = true; recBtn.title = "Recording is not supported in this browser"; }
-  recBtn.onclick = () => {
+  if (typeof MediaRecorder === "undefined") ui.setEnabled("record", false, "Recording is not supported in this browser");
+  ctl.record = () => {
+    if (typeof MediaRecorder === "undefined") return;
     if (rec) { rec.stop(); return; }
     const out = canvas.captureStream(30);
     mixer.recordTap?.stream.getAudioTracks().forEach((tr) => out.addTrack(tr));
@@ -523,10 +536,13 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const r = new MediaRecorder(out, mime ? { mimeType: mime, videoBitsPerSecond: 8_000_000 } : undefined);
     r.ondataavailable = (e) => chunks.push(e.data);
     let playedAlong = chart !== null;
-    const stopTimer = setInterval(() => { if (chart) playedAlong = true; }, 500);
+    const stopTimer = setInterval(() => {
+      if (chart) playedAlong = true;
+      ui.setRecording(true, (performance.now() - recStarted) / 1000);
+    }, 250);
     r.onstop = () => {
       clearInterval(stopTimer);
-      rec = null; recBtn.textContent = "● Record";
+      rec = null; ui.setRecording(false);
       const finished = result && result.t0 >= recStarted ? result : null;
       showRecordSheet(new Blob(chunks, { type: r.mimeType }), {
         mode: playedAlong || finished ? "playalong" : "jam",
@@ -534,7 +550,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
         ...(finished ? { grade: finished.grade, accuracy: Math.round(finished.acc * 100) } : {}),
       }, submitToGallery);
     };
-    r.start(250); rec = r; recStarted = performance.now(); recBtn.textContent = "■ Stop";
+    r.start(250); rec = r; recStarted = performance.now(); ui.setRecording(true, 0);
     setTimeout(() => { if (r.state === "recording") r.stop(); }, 30_000);
   };
 
@@ -571,9 +587,42 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       d[k] = 255; d[k + 1] = 255; d[k + 2] = 255; d[k + 3] = a * 255;
     }
     mg.putImageData(maskData!, 0, 0);
+    // Bounds of the person in the mask, sampled every fourth row and column.
+    let x0 = m.width, x1 = -1, y0 = m.height, y1 = -1, n = 0;
+    for (let y = 0; y < m.height; y += 4) for (let x = 0; x < m.width; x += 4) {
+      if ((conf[y * m.width + x] ?? 0) <= 0.5) continue;
+      n++;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+    if (n < 12) { maskBox.w = 0; maskBox.h = 0; }
+    else { maskBox.x = x0 / m.width; maskBox.y = y0 / m.height; maskBox.w = (x1 + 4 - x0) / m.width; maskBox.h = (y1 + 4 - y0) / m.height; }
+    maskBoxAt = performance.now();
+  };
+  /** The person's bounds in normalized camera coordinates (unmirrored), and when they were measured. */
+  const maskBox = { x: 0, y: 0, w: 0, h: 0 };
+  let maskBoxAt = -1e9;
+  const personBox = { x: 0, y: 0, w: 0, h: 0 };
+  const fingertips: { x: number; y: number }[] = [];
+  const tipPool = [{ x: 0, y: 0 }, { x: 0, y: 0 }];
+  /** Stage-px box of the cut-out, clamped to the niche; zero size when nobody is in frame. */
+  const updatePersonBox = (now: number) => {
+    personBox.w = 0; personBox.h = 0;
+    if (!stream) return;
+    let l: number, r: number, t: number, b: number;
+    if (segmenter && now - maskBoxAt < 600) {
+      if (maskBox.w <= 0) return;
+      // The stage shows the camera mirrored.
+      l = cam.x + (1 - maskBox.x - maskBox.w) * cam.w; r = cam.x + (1 - maskBox.x) * cam.w;
+      t = cam.y + maskBox.y * cam.h; b = cam.y + (maskBox.y + maskBox.h) * cam.h;
+    } else if (!segmenter && handsVisible > 0) {
+      l = cam.x; r = cam.x + cam.w; t = cam.y; b = cam.y + cam.h;
+    } else return;
+    l = Math.max(l, NICHE.x); r = Math.min(r, NICHE.x + NICHE.w);
+    t = Math.max(t, NICHE.y); b = Math.min(b, NICHE.y + NICHE.h);
+    if (r - l < 60 || b - t < 60) return;
+    personBox.x = l; personBox.y = t; personBox.w = r - l; personBox.h = b - t;
   };
 
-  let lastAnyHit = -1e9;
   /**
    * `at` is the audio-clock time the gesture actually happened (from the camera capture or pointer
    * timestamp). The first hit plays at once and becomes Sam. Later hits snap to the NEAREST sixteenth of
@@ -583,7 +632,6 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   const strike = (x: number, y: number, vel: number, gestureAt?: number) => {
     const now = ctx.currentTime;
     const gestureT = Math.min(now, gestureAt ?? now);
-    lastAnyHit = performance.now();
     const when = (): number => {
       if (wake()) return now;
       const grid = start + Math.round((gestureT - start) / sixteenthDur(bpm)) * sixteenthDur(bpm);
@@ -598,7 +646,9 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       manjira(mt, Math.min(1, vel));
       onPlayerNote("manjira", "ching", mt, gestureT, Math.min(1, vel), ["ching"]);
       pops.push({ x: MANJIRA.x, y: MANJIRA.y - 150, t0: performance.now(), text: "Ching", sub: "चिंग", color: CREAM });
-      burst(MANJIRA.x, MANJIRA.y, 10, GOLD);
+      lastPlayerVoice = "manjira";
+      fx?.hit(MANJIRA.x, MANJIRA.y, CREAM, Math.min(1, vel), "manjira");
+      played();
       return;
     }
     // Shehnai.
@@ -611,6 +661,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       lastShehnai = t;
       const inst = tapInst();
       pops.push({ x: sb.x + sb.w * 0.4, y: sb.y - 30, t0: performance.now(), text: inst[0]!.toUpperCase() + inst.slice(1), sub: MELODY_DEVA[inst], color: GOLD });
+      fx?.hit(sb.x + sb.w * 0.62, sb.y + sb.h / 2, GOLD, 0.7, "melody");
+      played();
       return;
     }
     // Drum skins.
@@ -637,17 +689,21 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     }
     const info = ZONE_SOUND[z.id];
     const color = info?.color ?? GOLD;
-    ripples.push({ p, zone: z.id, lx: l.x, ly: l.y, t0: performance.now(), color });
     const at = ZONE_LABEL_AT[z.id] ?? [l.x, l.y];
     pops.push({ x: p.x + at[0] * p.s, y: p.y + at[1] * p.s - 150, t0: performance.now(), text: info?.label ?? "", sub: info?.deva ?? "", color });
-    burst(x, y, 6, LOTUS);
+    // The 3D layer draws the shockwave, petals and sparks, and lights the player: bass from the waist, treble from the hand.
+    const bass = z.id.startsWith("zone-baya") || z.id === "zone-dhol-bass";
+    const kind: HitKind = mode === "dhol" ? "dhol" : bass ? "baya" : "dayan";
+    lastPlayerVoice = bass ? "baya" : "dayan";
+    if (fx) fx.hit(x, y, color, v, kind);
+    else ripples.push({ p, zone: z.id, lx: l.x, ly: l.y, t0: performance.now(), color });
+    played();
   };
-
-  const burst = (x: number, y: number, n: number, color: string) => {
-    for (let i = 0; i < n; i++) {
-      const a = Math.random() * Math.PI * 2, sp = 200 + Math.random() * 380;
-      petals.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 260, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 8, life: 1, size: 14 + Math.random() * 16, color });
-    }
+  /** A stroke that sounded: feeds the ambient energy and clears the opening coach mark. */
+  let coached = false;
+  const played = () => {
+    energy = Math.min(1, energy + 0.1);
+    if (!coached) { coached = true; ui.toast(""); }
   };
 
   // Touch and mouse play: tap a drum skin, the manjira or the shehnai.
@@ -659,8 +715,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     strike(x, y, 0.8, ctx.currentTime - Math.max(0, performance.now() - e.timeStamp) / 1000);
   });
 
-  // Ambient fireflies over the pond.
-  const flies = Array.from({ length: 40 }, () => ({ x: Math.random() * W, y: 500 + Math.random() * 1300, p: Math.random() * 6, s: 0.4 + Math.random() }));
+  // Ambient fireflies over the pond, only when the 3D layer (which has its own, with depth) is unavailable.
+  const flies = fx ? [] : Array.from({ length: 40 }, () => ({ x: Math.random() * W, y: 500 + Math.random() * 1300, p: Math.random() * 6, s: 0.4 + Math.random() }));
 
   /**
    * Per-hand strike detector, run once per NEW camera frame (requestVideoFrameCallback), with velocity
@@ -913,6 +969,29 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     }
     g.restore();
 
+    // 8b. The 3D effects layer: over the instruments, under the hands, bol pops and tala ring.
+    if (fx) {
+      energy *= Math.exp(-dt / 2);
+      fingertips.length = 0;
+      for (const { trail: tr } of tracks.values()) {
+        const h = tr[tr.length - 1], slot = tipPool[fingertips.length];
+        if (h && slot) { slot.x = h.x; slot.y = h.y; fingertips.push(slot); }
+      }
+      updatePersonBox(now);
+      // The player bus carries every stroke the player makes; it is credited to the drum they struck last.
+      const playerLevel = meters.player(2.2);
+      levels.baya = Math.max(meters.baya(2.2), lastPlayerVoice === "baya" ? playerLevel : 0);
+      levels.dayan = lastPlayerVoice === "dayan" ? playerLevel : 0;
+      levels.manjira = lastPlayerVoice === "manjira" ? playerLevel : 0;
+      levels.drone = meters.drone(3);
+      levels.melody = meters.melody(2.2);
+      fx.setEnergy(energy);
+      fx.setPerson(personBox, fingertips);
+      fx.setLevels(levels);
+      fx.render(now);
+      g.drawImage(fx.canvas, 0, 0);
+    }
+
     // 9. Hands: glowing diya fingertips with trails; strikes on fast downward flicks.
     for (const { trail: tr } of tracks.values()) {
       for (let j = 1; j < tr.length; j++) {
@@ -925,17 +1004,6 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       g.fillStyle = "#FFE08A"; g.beginPath(); g.arc(h.x, h.y, 16, 0, Math.PI * 2); g.fill();
       g.fillStyle = "#fff"; g.beginPath(); g.arc(h.x, h.y, 7, 0, Math.PI * 2); g.fill(); g.restore();
     }
-
-    // 10. Petals.
-    for (let i = petals.length - 1; i >= 0; i--) {
-      const q = petals[i]!;
-      q.vy += 700 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.rot += q.vr * dt; q.life -= dt * 0.9;
-      if (q.life <= 0) { petals.splice(i, 1); continue; }
-      g.save(); g.translate(q.x, q.y); g.rotate(q.rot); g.globalAlpha = Math.min(1, q.life * 1.5);
-      g.fillStyle = q.color; g.beginPath(); g.ellipse(0, 0, q.size, q.size * 0.42, 0, 0, Math.PI * 2); g.fill();
-      g.restore();
-    }
-    if (samK > 0.97 && petals.length < 120) for (let i = 0; i < 18; i++) burst(Math.random() * W, 380 + Math.random() * 120, 1, Math.random() < 0.5 ? LOTUS : GOLD);
 
     // 11. Bol pops.
     g.textAlign = "center";
@@ -953,7 +1021,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
 
     // 11b. Play-along: misses, count-in, streak and the result card.
     if (chart) {
-      for (const n of chart) if (!n.result && ctx.currentTime - latency > n.t + GOOD) { n.result = "miss"; judge("miss"); }
+      for (const n of chart) if (!n.result && ctx.currentTime - latency > n.t + GOOD) { n.result = "miss"; judge("miss", n.zone); }
       const notes = chart;
       if (notes.every((n) => n.result)) finishChart(notes);
       else {
@@ -998,24 +1066,14 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     g.font = "600 20px system-ui"; g.fillStyle = hexA(GOLD, 0.9);
     g.fillText(`TEENTAAL · ${Math.round(bpm)} BPM`, cx, cy + 46);
 
-    // 13. Title, hint and watermark.
+    // 13. Title and watermark. Hints and the recording timer live in the dock, so the reel stays clean.
     g.textAlign = "left"; g.fillStyle = GOLD; g.font = "700 44px Georgia, serif"; g.fillText("AirTaal", 48, 100);
     g.fillStyle = hexA(CREAM, 0.8); g.font = "600 20px system-ui"; g.fillText("music-orchestra-team.vercel.app", 50, 130);
-    if (!chart && !theka && !melody && looper.state === "off" && handsVisible === 0 && performance.now() - lastAnyHit > 6000) {
-      g.textAlign = "center"; g.fillStyle = hexA(CREAM, 0.9); g.font = "600 32px system-ui";
-      g.lineWidth = 6; g.strokeStyle = "rgba(20,11,46,.7)";
-      const hint = stream ? "Raise your hands, then flick a finger down onto a drum" : "Tap the drums, the manjira or the shehnai";
-      g.strokeText(hint, W / 2, 1040); g.fillText(hint, W / 2, 1040);
-    }
-    if (rec) {
-      const secs = Math.floor((now - recStarted) / 1000);
-      g.fillStyle = "#D62839"; g.beginPath(); g.arc(W - 210, 92, 12, 0, Math.PI * 2); g.fill();
-      g.textAlign = "left"; g.fillStyle = CREAM; g.font = "700 28px system-ui"; g.fillText(`REC 0:${String(secs).padStart(2, "0")}`, W - 188, 102);
-    }
 
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
+  ui.toast(stream ? "Raise your hands, then flick a fingertip down onto a drum skin" : "Tap the drums, the manjira or the shehnai", 0);
 }
 
 /** The end-of-run card: drawn on the stage so it is part of any recording. */

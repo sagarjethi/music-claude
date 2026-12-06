@@ -1,0 +1,290 @@
+/*
+ * AirTaal play UI: start screen, control dock, toasts.
+ * Everything is namespaced .atui- so it cannot collide with the landing page or the record sheet.
+ *
+ * Shape language: the arched niche of the stage. Panels and buttons are small arches; the dock's top edge
+ * is a scalloped toran like the garland across the top of the backdrop. A control that is on is a lit lamp:
+ * filled gold on indigo.
+ */
+.atui {
+  --at-ink: #140b2e;
+  --at-night: #0b0618;
+  --at-plum: #2b1a5e;
+  --at-gold: #f2b544;
+  --at-saffron: #ff8c2a;
+  --at-lotus: #ff6fa0;
+  --at-cream: #fff3d6;
+  --at-sindoor: #d62839;
+  --at-line: rgba(242, 181, 68, 0.34);
+  --at-display: Georgia, "Times New Roman", serif;
+  --at-body: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --at-deva: "Tiro Devanagari Hindi", "Kohinoor Devanagari", "Noto Serif Devanagari", "Devanagari MT", Georgia, serif;
+  font-family: var(--at-body);
+  color: var(--at-cream);
+  -webkit-font-smoothing: antialiased;
+}
+.atui *, .atui *::before, .atui *::after { box-sizing: border-box; }
+.atui button { font: inherit; color: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.atui :focus-visible { outline: 2px solid var(--at-cream); outline-offset: 3px; }
+.atui [hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------------------------------------ */
+/* Start screen                                                                                      */
+/* ------------------------------------------------------------------------------------------------ */
+.atui-start {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: 20px 16px;
+  background:
+    radial-gradient(ellipse 90% 70% at 50% 45%, rgba(43, 26, 94, 0.35), rgba(11, 6, 24, 0.8) 80%),
+    url("/art/backdrop-baithak.svg") center 30% / cover no-repeat,
+    var(--at-night);
+  transition: opacity 0.35s ease, visibility 0.35s;
+}
+.atui-start[data-state="closed"] { opacity: 0; visibility: hidden; pointer-events: none; }
+
+.atui-start__panel {
+  position: relative;
+  width: min(560px, 100%);
+  padding: 64px 36px 26px;
+  text-align: center;
+  background: linear-gradient(180deg, rgba(34, 22, 80, 0.94), rgba(20, 11, 46, 0.97) 55%);
+  border: 1.5px solid var(--at-gold);
+  border-radius: 50% 50% 26px 26px / 132px 132px 26px 26px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), 0 0 0 7px rgba(20, 11, 46, 0.9), 0 0 0 8px var(--at-line);
+}
+/* The inner outline of the niche. */
+.atui-start__panel::before {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border: 1px solid var(--at-line);
+  border-radius: 50% 50% 19px 19px / 124px 124px 19px 19px;
+  pointer-events: none;
+}
+.atui-start__deva { margin: 0; font: 400 19px/1.3 var(--at-deva); color: var(--at-gold); }
+.atui-start__title { margin: 2px 0 8px; font: 700 clamp(54px, 13vw, 78px) / 1 var(--at-display); color: var(--at-gold); letter-spacing: -0.01em; }
+.atui-start__lede { margin: 0 auto 22px; max-width: 30em; font-size: 17px; line-height: 1.5; color: rgba(255, 243, 214, 0.9); }
+
+.atui-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 0 0 24px; padding: 0; list-style: none; counter-reset: step; }
+.atui-step { counter-increment: step; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 8px 12px; border: 1px solid var(--at-line); border-radius: 44px 44px 12px 12px; background: rgba(11, 6, 24, 0.5); }
+.atui-step svg { width: 68px; height: 60px; color: var(--at-gold); overflow: visible; }
+.atui-step__title { font: 700 16px/1.2 var(--at-display); color: var(--at-cream); }
+.atui-step__title::before { content: counter(step) ". "; color: var(--at-gold); }
+.atui-step__text { font-size: 13px; line-height: 1.4; color: rgba(255, 243, 214, 0.72); }
+/* One motion on the page: the finger flicks down onto the skin, and the skin answers. */
+.atui-flick-hand { animation: atui-flick 1.6s cubic-bezier(0.5, 0, 0.2, 1) infinite; }
+.atui-flick-ring { transform-origin: 34px 47px; animation: atui-flick-ring 1.6s ease-out infinite; }
+@keyframes atui-flick { 0%, 30% { transform: translateY(-7px); } 44% { transform: translateY(3px); } 60%, 100% { transform: translateY(-7px); } }
+@keyframes atui-flick-ring { 0%, 43% { transform: scale(0.3); opacity: 0; } 46% { opacity: 1; } 85%, 100% { transform: scale(1.25); opacity: 0; } }
+
+.atui-cta {
+  display: block;
+  width: min(360px, 100%);
+  margin: 0 auto;
+  padding: 17px 24px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f8cc6e, var(--at-gold) 55%, #e39f24);
+  color: var(--at-ink) !important;
+  font: 700 20px/1 var(--at-body) !important;
+  box-shadow: 0 0 0 1px rgba(255, 243, 214, 0.4) inset, 0 10px 30px rgba(242, 181, 68, 0.28);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.atui-cta:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(255, 243, 214, 0.5) inset, 0 14px 36px rgba(242, 181, 68, 0.4); }
+.atui-cta:active { transform: translateY(1px); }
+.atui-cta:disabled, .atui-link-btn:disabled { opacity: 0.6; cursor: progress; transform: none; }
+.atui-start__perm { margin: 10px auto 0; max-width: 34em; font-size: 13.5px; line-height: 1.45; color: rgba(255, 243, 214, 0.72); }
+.atui-start__privacy { margin: 14px auto 0; max-width: 34em; font-size: 13px; line-height: 1.45; color: rgba(255, 243, 214, 0.62); }
+.atui-link-btn { margin-top: 14px; padding: 10px 16px; border: 1px solid var(--at-line); border-radius: 999px; background: transparent; font-weight: 600; font-size: 15px; transition: border-color 0.12s, background 0.12s; }
+.atui-link-btn:hover { border-color: var(--at-gold); background: rgba(242, 181, 68, 0.1); }
+.atui-start__error { margin: 14px auto 0; padding: 10px 14px; max-width: 34em; border: 1px solid rgba(255, 122, 138, 0.6); border-radius: 12px; background: rgba(214, 40, 57, 0.16); color: #ffd3d8; font-size: 14.5px; line-height: 1.45; }
+.atui-start__nav { display: flex; justify-content: center; gap: 22px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--at-line); font-size: 14px; }
+.atui-start__nav a { color: rgba(255, 243, 214, 0.78); text-underline-offset: 3px; }
+.atui-start__nav a:hover { color: var(--at-gold); }
+
+@media (max-width: 480px) {
+  .atui-start { padding: 12px 10px; }
+  .atui-start__panel { padding: 44px 18px 18px; border-radius: 50% 50% 22px 22px / 84px 84px 22px 22px; }
+  .atui-start__panel::before { border-radius: 50% 50% 15px 15px / 76px 76px 15px 15px; }
+  .atui-start__deva { font-size: 16px; }
+  .atui-start__lede { font-size: 15.5px; margin-bottom: 16px; }
+  .atui-steps { gap: 6px; margin-bottom: 18px; }
+  .atui-step { padding: 10px 4px 9px; border-radius: 32px 32px 10px 10px; }
+  .atui-step svg { width: 54px; height: 48px; }
+  .atui-step__title { font-size: 14px; }
+  .atui-step__text { font-size: 11.5px; line-height: 1.35; }
+  .atui-cta { font-size: 18px !important; padding: 15px 20px; }
+}
+
+/* ------------------------------------------------------------------------------------------------ */
+/* Dock                                                                                              */
+/* ------------------------------------------------------------------------------------------------ */
+.atui-dock {
+  position: relative;
+  flex: none;
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 14px;
+  padding: 16px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, #1b1040, var(--at-ink) 60%, var(--at-night));
+  border-top: 1px solid var(--at-gold);
+  user-select: none;
+}
+/* Toran: a row of gold scallops hanging from the top edge. */
+.atui-dock::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 7px;
+  background: radial-gradient(circle at 9px 0, transparent 5.2px, var(--at-line) 5.6px, var(--at-line) 6.6px, transparent 7px) 0 0 / 18px 7px repeat-x;
+  pointer-events: none;
+}
+.atui-group { display: flex; align-items: stretch; gap: 6px; }
+.atui-group + .atui-group { padding-left: 14px; border-left: 1px solid var(--at-line); }
+
+.atui-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 68px;
+  min-height: 58px;
+  padding: 9px 8px 7px;
+  border: 1px solid var(--at-line);
+  border-radius: 20px 20px 9px 9px;
+  background: rgba(11, 6, 24, 0.55);
+  color: var(--at-cream);
+  transition: background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s, transform 0.1s;
+}
+.atui-btn svg { width: 24px; height: 24px; flex: none; }
+.atui-btn__label { font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; }
+/* A long label can carry a shorter form for phones. */
+.atui-narrow { display: none; }
+@media (max-width: 760px) { .atui-narrow { display: inline; } }
+.atui-btn:hover { border-color: var(--at-gold); background: rgba(242, 181, 68, 0.1); }
+.atui-btn:active { transform: translateY(1px); }
+.atui-btn[aria-pressed="true"], .atui-btn[aria-checked="true"] {
+  border-color: #ffd98a;
+  background: linear-gradient(180deg, #f8cc6e, var(--at-gold) 60%, #e6a42b);
+  color: var(--at-ink);
+  box-shadow: 0 0 22px rgba(242, 181, 68, 0.3), 0 1px 0 rgba(255, 255, 255, 0.5) inset;
+}
+.atui-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Tabla and Dhol are one choice, so they share one frame. */
+.atui-group--instrument { gap: 0; }
+.atui-group--instrument .atui-btn:first-child { border-radius: 20px 6px 6px 9px; }
+.atui-group--instrument .atui-btn:last-child { border-radius: 6px 20px 9px 6px; margin-left: -1px; }
+.atui-group--instrument .atui-btn[aria-checked="true"] { z-index: 1; }
+
+/* Tooltips with the shortcut key, on devices that hover. */
+.atui-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  z-index: 3;
+  transform: translate(-50%, 4px);
+  padding: 7px 10px;
+  border: 1px solid var(--at-line);
+  border-radius: 9px;
+  background: var(--at-night);
+  color: var(--at-cream);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s 0s, transform 0.12s 0s;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.atui-tip kbd { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--at-line); border-radius: 5px; font: 600 11.5px/1.4 var(--at-body); color: var(--at-gold); }
+@media (hover: hover) {
+  .atui-btn:hover .atui-tip, .atui-btn:focus-visible .atui-tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 0.35s; }
+}
+.atui-btn:focus-visible .atui-tip { opacity: 1; transform: translate(-50%, 0); }
+.atui-group--rec .atui-tip { left: auto; right: 0; transform: translate(0, 4px); }
+.atui-group--rec .atui-btn:hover .atui-tip, .atui-group--rec .atui-btn:focus-visible .atui-tip { transform: translate(0, 0); }
+
+/* Record: a sindoor lamp in a gold ring. The ring fills over the length of the reel. */
+.atui-group--rec { position: relative; align-items: center; gap: 10px; }
+.atui-rec { border-color: transparent; background: transparent; min-width: 68px; }
+.atui-rec:hover { background: transparent; border-color: transparent; }
+.atui-rec__lamp { position: relative; width: 34px; height: 34px; margin: -5px 0; }
+.atui-rec__lamp svg { position: absolute; inset: 0; width: 34px; height: 34px; transform: rotate(-90deg); }
+.atui-rec__track { fill: none; stroke: var(--at-gold); stroke-width: 2; opacity: 0.85; }
+.atui-rec__arc { fill: none; stroke: var(--at-sindoor); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; transition: stroke-dashoffset 0.3s linear; }
+.atui-rec__core { position: absolute; inset: 7px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ff6a78, var(--at-sindoor) 60%); transition: border-radius 0.18s, inset 0.18s; }
+.atui-rec:hover .atui-rec__core { box-shadow: 0 0 16px rgba(214, 40, 57, 0.7); }
+.atui-rec[aria-pressed="true"] { background: transparent; color: var(--at-cream); box-shadow: none; border-color: transparent; }
+.atui-rec[aria-pressed="true"] .atui-rec__core { inset: 11px; border-radius: 3px; }
+.atui-rec[aria-pressed="true"] .atui-rec__track { opacity: 0.3; }
+.atui-timer { min-width: 96px; padding: 7px 10px; border: 1px solid rgba(214, 40, 57, 0.7); border-radius: 999px; background: rgba(214, 40, 57, 0.16); font: 600 13px/1 var(--at-body); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+/* On a wide dock the timer floats above the lamp, so starting a recording does not shift the controls. */
+@media (min-width: 761px) {
+  .atui-timer { position: absolute; left: 50%; bottom: calc(100% + 26px); transform: translateX(-50%); background: rgba(46, 10, 24, 0.94); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+}
+.atui-timer::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--at-sindoor); animation: atui-blink 1s steps(2, start) infinite; }
+@keyframes atui-blink { to { visibility: hidden; } }
+
+/* Toasts and coach marks sit just above the dock, over the pond at the foot of the stage. */
+.atui-toasts { position: absolute; left: 0; right: 0; bottom: calc(100% + 14px); display: flex; justify-content: center; padding: 0 12px; pointer-events: none; }
+.atui-toast {
+  max-width: min(560px, 100%);
+  padding: 11px 18px;
+  border: 1px solid var(--at-gold);
+  border-radius: 18px 18px 8px 8px;
+  background: rgba(20, 11, 46, 0.92);
+  color: var(--at-cream);
+  font: 600 15.5px/1.35 var(--at-body);
+  text-align: center;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.atui-toast[data-show="true"] { opacity: 1; transform: none; }
+
+@media (max-width: 760px) {
+  .atui-dock { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "instrument rec" "toggles toggles"; gap: 8px 10px; padding: 14px 6px calc(8px + env(safe-area-inset-bottom, 0px)); }
+  .atui-group + .atui-group { padding-left: 0; border-left: 0; }
+  .atui-group--instrument { grid-area: instrument; }
+  .atui-group--rec { grid-area: rec; justify-content: flex-end; }
+  .atui-toggles { grid-area: toggles; }
+  .atui-group--instrument .atui-btn { flex: 0 1 auto; flex-direction: row; gap: 6px; min-width: 0; min-height: 46px; padding: 8px 11px; }
+  .atui-group--instrument .atui-btn svg { width: 21px; height: 21px; }
+  .atui-group--instrument .atui-btn__label { font-size: 13.5px; }
+  .atui-timer { min-width: 0; padding: 7px 9px; font-size: 12px; }
+  .atui-timer::before { margin-right: 5px; }
+  .atui-rec { flex-direction: row; gap: 7px; min-width: 0; min-height: 46px; padding: 4px 2px 4px 6px; }
+  .atui-rec__lamp { margin: 0; }
+  .atui-rec .atui-btn__label { font-size: 14px; }
+  .atui-toggles .atui-btn { flex: 1 1 auto; min-width: 0; min-height: 54px; padding: 8px 4px 7px; border-radius: 16px 16px 8px 8px; }
+  .atui-toggles .atui-btn__label { font-size: 10.5px; letter-spacing: -0.015em; }
+  .atui-wide { display: none; }
+  .atui-toggles .atui-btn svg { width: 22px; height: 22px; }
+  .atui-tip { display: none; }
+  .atui-toast { font-size: 14.5px; padding: 10px 14px; }
+}
+/* The two toggle groups read as one row on a phone, with a hairline between Backing and Modes. */
+.atui-toggles { display: flex; gap: 14px; }
+.atui-toggles .atui-group + .atui-group { padding-left: 14px; border-left: 1px solid var(--at-line); }
+@media (max-width: 760px) {
+  .atui-toggles { gap: 4px; min-width: 0; }
+  .atui-toggles .atui-group { flex: 1 1 auto; min-width: 0; gap: 3px; }
+  .atui-toggles .atui-group + .atui-group { padding-left: 4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atui-flick-hand, .atui-flick-ring, .atui-timer::before { animation: none; }
+  .atui-flick-ring { opacity: 0.7; }
+  .atui-start, .atui-toast, .atui-btn, .atui-cta { transition: none; }
+}

@@ -63,3 +63,11 @@ Ruling: instruments hittable only while alpha >= 0.5.
 Task 6: minor (deferred): no smoothing on reacquire/tracker jitter for instrument placement - revisit in Task 8.
 Task 6: fix round 1/5 (3 addressed, 0 open; commits 3d5e998..6dfdc82)
 Task 6: complete (commits 3d5e998..6dfdc82, review clean). Offsets derived from mockup stand-in figure; tune on camera.
+Task 7: dispatched (base d70bc33, opus)
+Task 7 review: Needs fixes (lookahead-committed decisions miss grid, tihai stacking, drone doubling, drone not on presence). Rulings: drone starts on presence per spec; strike plays zone stroke (spec line updated); fixed tihai accepted, Template.tihai deferred. Fix round 1 dispatched.
+Task 7: minor (deferred): GestureEngine never emits presence true for a person in frame from the start; JamMode works around it (drone also starts on first nod/strike). Consider emitting initial presence in Task 10 wiring or GestureEngine.
+Task 7: fix round 1/5 (7 addressed, 1 partially: drone double on resume inside committed stop; + minors B presence timing, C fade-in on Sam; commits d34f416..72d9f82)
+Task 7: minor (deferred): GestureEngine should start absent so first present frame emits presence true.
+Task 7: fix round 2/5 (3 addressed, 0 open; commits 72d9f82..bfea1db)
+Task 7: complete (commits b5f3a76..bfea1db, review clean).
+Task 7: minor (deferred): fade-out cancels only from t, a fade-in planned 0.1 s earlier for the same line survives (inaudible today) - cancel from max(at - FADE_IN_LEAD_S, now).

@@ -1,0 +1,308 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { GestureEngine } from "../../src/gestures/detectors";
+import type { Intent } from "../../src/gestures/intents";
+import type { BodyFrame, Vec2 } from "../../src/tracking/bodyFrame";
+
+const FPS = 30;
+
+/** A standing person in mirrored screen space: shoulders y 0.36, hips y 0.7 (mid-torso 0.53). */
+const SHOULDERS = { l: { x: 0.39, y: 0.36 }, r: { x: 0.61, y: 0.36 } };
+const HIPS = { l: { x: 0.43, y: 0.7 }, r: { x: 0.57, y: 0.7 } };
+const HEAD = { nose: { x: 0.5, y: 0.22 }, leftEar: { x: 0.45, y: 0.21 }, rightEar: { x: 0.55, y: 0.21 } };
+const L_REST: Vec2 = { x: 0.34, y: 0.62 };
+const R_REST: Vec2 = { x: 0.66, y: 0.62 };
+
+type Pose = {
+  l?: Vec2;
+  r?: Vec2;
+  /** Hand openness 0 fist .. 1 open, per hand. */
+  open?: { l?: number; r?: number };
+  pinch?: { l?: number; r?: number };
+  head?: BodyFrame["head"];
+  present?: boolean;
+};
+
+function frame(t: number, p: Pose = {}): BodyFrame {
+  if (p.present === false) return { t, present: false, wrists: {}, hands: {} };
+  const l = "l" in p ? p.l : L_REST;
+  const r = "r" in p ? p.r : R_REST;
+  const hand = (side: "l" | "r") => ({ landmarks: [], open: p.open?.[side] ?? 1, pinch: p.pinch?.[side] ?? 1 });
+  const f: BodyFrame = { t, present: true, head: p.head ?? HEAD, shoulders: SHOULDERS, hips: HIPS, wrists: {}, hands: {} };
+  if (l) {
+    f.wrists.l = l;
+    f.hands.l = hand("l");
+  }
+  if (r) {
+    f.wrists.r = r;
+    f.hands.r = hand("r");
+  }
+  return f;
+}
+
+/** Frames at `fps` from `t0` (inclusive) for `ms`, with the pose a function of elapsed ms. */
+function seq(t0: number, ms: number, pose: (dt: number) => Pose, fps = FPS): BodyFrame[] {
+  const out: BodyFrame[] = [];
+  const step = 1000 / fps;
+  for (let k = 0; k * step < ms; k++) out.push(frame(t0 + k * step, pose(k * step)));
+  return out;
+}
+
+function run(frames: BodyFrame[], engine = new GestureEngine()): Intent[] {
+  return frames.flatMap((f) => engine.update(f));
+}
+
+const ofType = <K extends Intent["type"]>(intents: Intent[], type: K) =>
+  intents.filter((i): i is Extract<Intent, { type: K }> => i.type === type);
+
+const lerp = (a: Vec2, b: Vec2, u: number): Vec2 => ({ x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u });
+
+const fixture = (name: string): BodyFrame[] =>
+  JSON.parse(readFileSync(new URL(`../fixtures/bodyframes/${name}.json`, import.meta.url), "utf8")) as BodyFrame[];
+
+describe("GestureEngine strikes", () => {
+  const CHEST: Vec2 = { x: 0.66, y: 0.46 };
+  const HIP: Vec2 = { x: 0.66, y: 0.72 };
+  /** Rest at chest, accelerate down to the hip over 150 ms, rest. */
+  const sweep = (open = 1) =>
+    seq(0, 1500, (ms) => {
+      const u = Math.min(1, Math.max(0, (ms - 500) / 150));
+      return { r: lerp(CHEST, HIP, u * u), open: { r: open } };
+    });
+
+  it("emits exactly one right-hand strike at the end of a downward sweep", () => {
+    const strikes = ofType(run(sweep()), "strike");
+    expect(strikes).toHaveLength(1);
+    const [s] = strikes;
+    expect(s?.hand).toBe("r");
+    expect(s?.open).toBe(true);
+    expect(s?.at.x).toBeCloseTo(0.66, 2);
+    expect(s?.at.y).toBeGreaterThan(0.7);
+    expect(s?.at.y).toBeLessThanOrEqual(0.72);
+    expect(s?.strength).toBeGreaterThan(0.4);
+    expect(s?.strength).toBeLessThanOrEqual(1);
+    // Emitted after the hand arrives (650 ms), not at the start of the motion.
+    expect(s?.t).toBeGreaterThanOrEqual(650);
+    expect(s?.t).toBeLessThan(800);
+  });
+
+  it("reports a closed-hand strike as not open", () => {
+    const [s] = ofType(run(sweep(0.2)), "strike");
+    expect(s?.open).toBe(false);
+  });
+
+  it("emits nothing for a jittery idle wrist (+/- 0.01)", () => {
+    let seed = 7;
+    const noise = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed / 2147483647) * 0.02 - 0.01;
+    };
+    const frames = seq(0, 4000, () => ({
+      l: { x: L_REST.x + noise(), y: L_REST.y + noise() },
+      r: { x: R_REST.x + noise(), y: R_REST.y + noise() },
+    }));
+    expect(ofType(run(frames), "strike")).toHaveLength(0);
+  });
+
+  it("emits a single strike for two sweeps 80 ms apart (120 ms cooldown)", () => {
+    // 120 fps: down 0.2 in 25 ms, back up in 15 ms, down again in 25 ms, rest.
+    const TOP: Vec2 = { x: 0.66, y: 0.45 };
+    const BOTTOM: Vec2 = { x: 0.66, y: 0.65 };
+    const y = (ms: number): Vec2 => {
+      const m = ms - 300;
+      if (m < 0) return TOP;
+      if (m < 25) return lerp(TOP, BOTTOM, m / 25);
+      if (m < 55) return BOTTOM;
+      if (m < 70) return lerp(BOTTOM, TOP, (m - 55) / 15);
+      if (m < 80) return TOP;
+      if (m < 105) return lerp(TOP, BOTTOM, (m - 80) / 25);
+      return BOTTOM;
+    };
+    const frames = () => seq(0, 1000, (ms) => ({ r: y(ms) }), 120);
+    // Without the cooldown the same motion is two strikes, so the cooldown is what merges them.
+    const uncooled = ofType(run(frames(), new GestureEngine({ strikeCooldownMs: 0 })), "strike");
+    expect(uncooled).toHaveLength(2);
+    expect(uncooled[1]!.t - uncooled[0]!.t).toBeLessThan(120);
+    expect(ofType(run(frames()), "strike")).toHaveLength(1);
+  });
+
+  it("does not strike when a wrist reappears far away after being lost", () => {
+    const frames = [
+      ...seq(0, 500, () => ({ r: { x: 0.66, y: 0.3 } })),
+      ...seq(500, 200, () => ({ r: undefined })),
+      ...seq(700, 800, () => ({ r: { x: 0.66, y: 0.8 } })),
+    ];
+    expect(ofType(run(frames), "strike")).toHaveLength(0);
+  });
+
+  it("finds one right-hand strike in the strike-right fixture and none in idle", () => {
+    const strikes = ofType(run(fixture("strike-right")), "strike");
+    expect(strikes.map((s) => s.hand)).toEqual(["r"]);
+    expect(strikes[0]?.at.y).toBeCloseTo(0.72, 1);
+    expect(ofType(run(fixture("idle")), "strike")).toHaveLength(0);
+  });
+});
+
+describe("GestureEngine intensity", () => {
+  const both = (y: number): Pose => ({ l: { x: 0.34, y }, r: { x: 0.66, y } });
+  const levels = (intents: Intent[]) => ofType(intents, "intensity").map((i) => i.level);
+
+  it("maps mean wrist height against hips, mid-torso and shoulders to levels 0..3", () => {
+    const frames = [
+      ...seq(0, 600, () => both(0.8)), // below hips
+      ...seq(600, 600, () => both(0.62)), // hips .. mid-torso (0.53)
+      ...seq(1200, 600, () => both(0.45)), // mid-torso .. shoulders (0.36)
+      ...seq(1800, 600, () => both(0.2)), // above shoulders
+    ];
+    expect(levels(run(frames))).toEqual([0, 1, 2, 3]);
+  });
+
+  it("emits only on change and does not flicker when hovering at a boundary", () => {
+    let k = 0;
+    const frames = [
+      ...seq(0, 600, () => both(0.2)),
+      // Hover around the shoulder line (0.36) by +/- 0.03, inside the 0.05 hysteresis.
+      ...seq(600, 3000, () => both(0.36 + (k++ % 2 === 0 ? 0.03 : -0.03))),
+    ];
+    expect(levels(run(frames))).toEqual([3]);
+  });
+});
+
+describe("GestureEngine spread", () => {
+  it("turns spread on when wrists are over 2.2 shoulder widths apart and off when they close", () => {
+    // Shoulder width 0.22, so the threshold is 0.484.
+    const frames = [
+      ...seq(0, 300, () => ({ l: { x: 0.4, y: 0.5 }, r: { x: 0.6, y: 0.5 } })),
+      ...seq(300, 300, () => ({ l: { x: 0.2, y: 0.5 }, r: { x: 0.8, y: 0.5 } })),
+      ...seq(600, 300, () => ({ l: { x: 0.4, y: 0.5 }, r: { x: 0.6, y: 0.5 } })),
+    ];
+    expect(ofType(run(frames), "spread").map((s) => s.on)).toEqual([true, false]);
+  });
+});
+
+describe("GestureEngine presence", () => {
+  it("emits presence false once after 2 s without a person, then true when they return", () => {
+    const frames = [...seq(0, 500, () => ({})), ...seq(500, 4000, () => ({ present: false })), ...seq(4500, 500, () => ({}))];
+    const presence = ofType(run(frames), "presence");
+    expect(presence.map((p) => p.present)).toEqual([false, true]);
+    // 2 s after the last frame with a person (466.7 ms).
+    expect(presence[0]?.t).toBeGreaterThanOrEqual(2466);
+    expect(presence[0]?.t).toBeLessThan(2500);
+  });
+
+  it("does not report absence for a dropout shorter than 2 s", () => {
+    const frames = [...seq(0, 500, () => ({})), ...seq(500, 1500, () => ({ present: false })), ...seq(2000, 500, () => ({}))];
+    expect(ofType(run(frames), "presence")).toHaveLength(0);
+  });
+});
+
+describe("GestureEngine stop and resume", () => {
+  const fists: Pose = { open: { l: 0.1, r: 0.1 } };
+  const openHands: Pose = { open: { l: 0.9, r: 0.9 } };
+
+  it("emits stop once when both fists are held 1 s", () => {
+    const stops = ofType(run([...seq(0, 300, () => openHands), ...seq(300, 3000, () => fists)]), "stop");
+    expect(stops).toHaveLength(1);
+    expect(stops[0]?.t).toBeGreaterThanOrEqual(1300);
+    expect(stops[0]?.t).toBeLessThan(1400);
+  });
+
+  it("does not stop for one fist or a fist held under 1 s", () => {
+    const frames = [
+      ...seq(0, 2000, () => ({ open: { l: 0.1, r: 0.9 } })),
+      ...seq(2000, 800, () => fists),
+      ...seq(2800, 500, () => openHands),
+    ];
+    expect(ofType(run(frames), "stop")).toHaveLength(0);
+  });
+
+  it("resumes once when both hands are open for 300 ms after a stop", () => {
+    const frames = [...seq(0, 1500, () => fists), ...seq(1500, 1500, () => openHands)];
+    const intents = run(frames);
+    const resumes = ofType(intents, "resume");
+    expect(resumes).toHaveLength(1);
+    expect(resumes[0]?.t).toBeGreaterThanOrEqual(1800);
+    expect(resumes[0]?.t).toBeLessThan(1900);
+    expect(intents.findIndex((i) => i.type === "stop")).toBeLessThan(intents.findIndex((i) => i.type === "resume"));
+  });
+
+  it("never resumes without a prior stop", () => {
+    expect(ofType(run(seq(0, 2000, () => openHands)), "resume")).toHaveLength(0);
+  });
+});
+
+describe("GestureEngine tihai", () => {
+  it("emits one tihai for a pinch held 300 ms and re-arms after release", () => {
+    const pinch: Pose = { pinch: { r: 0.1 }, open: { r: 0.6 } };
+    const frames = [
+      ...seq(0, 200, () => ({})),
+      ...seq(200, 1000, () => pinch),
+      ...seq(1200, 300, () => ({})),
+      ...seq(1500, 200, () => pinch), // too short
+      ...seq(1700, 300, () => ({})),
+    ];
+    const tihais = ofType(run(frames), "tihai");
+    expect(tihais).toHaveLength(1);
+    expect(tihais[0]?.t).toBeGreaterThanOrEqual(500);
+    expect(tihais[0]?.t).toBeLessThan(600);
+  });
+});
+
+describe("GestureEngine head gestures", () => {
+  const nodHead = (dy: number): BodyFrame["head"] => ({
+    nose: { x: 0.5, y: 0.22 + dy },
+    leftEar: HEAD.leftEar,
+    rightEar: HEAD.rightEar,
+  });
+
+  it("emits a nod for each of three nods", () => {
+    // Three 500 ms nods of 0.04 down-and-back.
+    const frames = seq(0, 2500, (ms) => {
+      const m = ms - 500;
+      const dy = m >= 0 && m < 1500 ? (0.04 * (1 - Math.cos((2 * Math.PI * m) / 500))) / 2 : 0;
+      return { head: nodHead(dy) };
+    });
+    expect(ofType(run(frames), "nod")).toHaveLength(3);
+  });
+
+  it("ignores head motion that is too small or too slow", () => {
+    const tiny = seq(0, 3000, (ms) => ({ head: nodHead((0.01 * (1 - Math.cos((2 * Math.PI * ms) / 500))) / 2) }));
+    const slow = seq(0, 6000, (ms) => ({ head: nodHead((0.04 * (1 - Math.cos((2 * Math.PI * ms) / 2000))) / 2) }));
+    expect(ofType(run(tiny), "nod")).toHaveLength(0);
+    expect(ofType(run(slow), "nod")).toHaveLength(0);
+  });
+
+  /** Ear line rotated by `deg` around the nose; positive drops the right ear (head tilts to the user's right). */
+  const tilted = (deg: number): BodyFrame["head"] => {
+    const a = (deg * Math.PI) / 180;
+    const r = 0.05;
+    return {
+      nose: HEAD.nose,
+      leftEar: { x: 0.5 - r * Math.cos(a), y: 0.21 - r * Math.sin(a) },
+      rightEar: { x: 0.5 + r * Math.cos(a), y: 0.21 + r * Math.sin(a) },
+    };
+  };
+
+  it("emits tilt once per hold over 12 degrees for 400 ms, with direction", () => {
+    const frames = [
+      ...seq(0, 300, () => ({})),
+      ...seq(300, 1000, () => ({ head: tilted(20) })),
+      ...seq(1300, 300, () => ({})),
+      ...seq(1600, 1000, () => ({ head: tilted(-20) })),
+      ...seq(2600, 300, () => ({ head: tilted(8) })),
+    ];
+    expect(ofType(run(frames), "tilt").map((i) => i.dir)).toEqual([1, -1]);
+  });
+
+  it("does not tilt for a brief tilt under 400 ms", () => {
+    const frames = [...seq(0, 300, () => ({})), ...seq(300, 250, () => ({ head: tilted(20) })), ...seq(550, 500, () => ({}))];
+    expect(ofType(run(frames), "tilt")).toHaveLength(0);
+  });
+});
+
+describe("GestureEngine idle", () => {
+  it("emits nothing but the initial intensity level for the idle fixture", () => {
+    const intents = run(fixture("idle"));
+    expect(intents.map((i) => i.type)).toEqual(["intensity"]);
+  });
+});

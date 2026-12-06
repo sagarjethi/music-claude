@@ -1,0 +1,318 @@
+import type { BodyFrame, Vec2 } from "../tracking/bodyFrame";
+import { DEFAULT_GESTURE_CONFIG, type GestureConfig } from "./config";
+import type { Hand, Intent } from "./intents";
+import { OneEuroFilter } from "./oneEuro";
+
+const HANDS: Hand[] = ["l", "r"];
+type Pair = { l: Vec2; r: Vec2 };
+type Level = 0 | 1 | 2 | 3;
+
+const mean = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
+
+/** One-euro filter for a 2D point; resets when the point goes missing so a reappearance never reads as motion. */
+class PointFilter {
+  private readonly fx: OneEuroFilter;
+  private readonly fy: OneEuroFilter;
+  private readonly scale: number;
+
+  constructor(cfg: GestureConfig) {
+    const p = { minCutoff: cfg.filterMinCutoff, beta: cfg.filterBeta, dCutoff: cfg.filterDCutoff };
+    this.fx = new OneEuroFilter(p);
+    this.fy = new OneEuroFilter(p);
+    this.scale = cfg.filterUnitsPerScreen;
+  }
+
+  update(p: Vec2 | undefined, tSec: number): Vec2 | undefined {
+    if (!p) {
+      this.fx.reset();
+      this.fy.reset();
+      return undefined;
+    }
+    return { x: this.fx.filter(p.x * this.scale, tSec) / this.scale, y: this.fy.filter(p.y * this.scale, tSec) / this.scale };
+  }
+}
+
+class PairFilter {
+  private readonly l: PointFilter;
+  private readonly r: PointFilter;
+  constructor(cfg: GestureConfig) {
+    this.l = new PointFilter(cfg);
+    this.r = new PointFilter(cfg);
+  }
+  update(p: Pair | undefined, tSec: number): Pair | undefined {
+    const l = this.l.update(p?.l, tSec);
+    const r = this.r.update(p?.r, tSec);
+    return l && r ? { l, r } : undefined;
+  }
+}
+
+/** Filtered view of one frame. */
+interface Smoothed {
+  t: number;
+  wrists: { l?: Vec2; r?: Vec2 };
+  shoulders?: Pair;
+  hips?: Pair;
+  head?: { nose: Vec2; ears: Pair };
+}
+
+interface StrikeState {
+  prev?: { y: number; t: number };
+  /** Peak downward speed of the current motion, once it passed the strike threshold. */
+  peak: number;
+  lastStrikeT: number;
+}
+
+/** Start time of a condition that must hold for a while, and whether it already fired. */
+interface Hold {
+  since?: number;
+  fired: boolean;
+}
+
+/** Zigzag tracker on head pitch (nose below the ear line); `dir` is the direction of the current swing. */
+interface NodState {
+  dir: "down" | "up";
+  ext: number;
+  /** Last time the head was near the running minimum, i.e. when the current downward swing started. */
+  departT: number;
+  /** Start of the current downward swing, once its minimum is confirmed. */
+  swingStartT?: number;
+}
+
+/** Turns a stream of BodyFrames into discrete musical intents. Feed every frame in time order. */
+export class GestureEngine {
+  private readonly cfg: GestureConfig;
+  private readonly filters;
+  private lastT = -Infinity;
+
+  private readonly strikes: Record<Hand, StrikeState> = {
+    l: { peak: 0, lastStrikeT: -Infinity },
+    r: { peak: 0, lastStrikeT: -Infinity },
+  };
+  private level?: Level;
+  private spread = false;
+  private lastPresentT?: number;
+  private absent = false;
+  private stopped = false;
+  private readonly fist: Hold = { fired: false };
+  private readonly resume: Hold = { fired: false };
+  private readonly pinch: Hold = { fired: false };
+  private tilt: Hold & { dir?: -1 | 1 } = { fired: false };
+  private nod?: NodState;
+
+  constructor(cfg: Partial<GestureConfig> = {}) {
+    this.cfg = { ...DEFAULT_GESTURE_CONFIG, ...cfg };
+    this.filters = {
+      wristL: new PointFilter(this.cfg),
+      wristR: new PointFilter(this.cfg),
+      shoulders: new PairFilter(this.cfg),
+      hips: new PairFilter(this.cfg),
+      nose: new PointFilter(this.cfg),
+      ears: new PairFilter(this.cfg),
+    };
+  }
+
+  update(f: BodyFrame): Intent[] {
+    if (f.t <= this.lastT) return [];
+    this.lastT = f.t;
+    const out: Intent[] = [];
+    this.detectPresence(f, out);
+    const s = this.smooth(f);
+    for (const hand of HANDS) this.detectStrike(hand, s, f, out);
+    this.detectIntensity(s, out);
+    this.detectSpread(s, out);
+    this.detectStopResume(f, out);
+    this.detectTihai(f, out);
+    this.detectNod(s, out);
+    this.detectTilt(s, out);
+    return out;
+  }
+
+  private smooth(f: BodyFrame): Smoothed {
+    const tSec = f.t / 1000;
+    const fl = this.filters;
+    const nose = fl.nose.update(f.head?.nose, tSec);
+    const ears = fl.ears.update(f.head ? { l: f.head.leftEar, r: f.head.rightEar } : undefined, tSec);
+    const s: Smoothed = { t: f.t, wrists: {} };
+    const l = fl.wristL.update(f.wrists.l, tSec);
+    const r = fl.wristR.update(f.wrists.r, tSec);
+    if (l) s.wrists.l = l;
+    if (r) s.wrists.r = r;
+    const shoulders = fl.shoulders.update(f.shoulders, tSec);
+    if (shoulders) s.shoulders = shoulders;
+    const hips = fl.hips.update(f.hips, tSec);
+    if (hips) s.hips = hips;
+    if (nose && ears) s.head = { nose, ears };
+    return s;
+  }
+
+  private detectPresence(f: BodyFrame, out: Intent[]): void {
+    if (f.present) {
+      this.lastPresentT = f.t;
+      if (this.absent) {
+        this.absent = false;
+        out.push({ type: "presence", present: true, t: f.t });
+      }
+      return;
+    }
+    this.lastPresentT ??= f.t;
+    if (!this.absent && f.t - this.lastPresentT >= this.cfg.absenceMs) {
+      this.absent = true;
+      out.push({ type: "presence", present: false, t: f.t });
+    }
+  }
+
+  /** A downward velocity spike on the filtered wrist, emitted where the motion ends. */
+  private detectStrike(hand: Hand, sm: Smoothed, f: BodyFrame, out: Intent[]): void {
+    const s = this.strikes[hand];
+    const wrist = sm.wrists[hand];
+    if (!wrist) {
+      s.prev = undefined;
+      s.peak = 0;
+      return;
+    }
+    const prev = s.prev;
+    s.prev = { y: wrist.y, t: f.t };
+    if (!prev) return;
+
+    const down = (wrist.y - prev.y) / ((f.t - prev.t) / 1000);
+    if (s.peak === 0) {
+      if (down >= this.cfg.strikeMinSpeed) s.peak = down;
+      return;
+    }
+    if (down > s.peak) {
+      s.peak = down;
+      return;
+    }
+    if (down >= s.peak * this.cfg.strikeEndRatio) return;
+
+    const peak = s.peak;
+    s.peak = 0;
+    if (f.t - s.lastStrikeT < this.cfg.strikeCooldownMs) return;
+    s.lastStrikeT = f.t;
+    out.push({
+      type: "strike",
+      hand,
+      at: { x: wrist.x, y: wrist.y },
+      open: (f.hands[hand]?.open ?? 0) > this.cfg.strikeOpenMin,
+      strength: Math.min(1, Math.max(0, peak / this.cfg.strikeFullSpeed)),
+      t: f.t,
+    });
+  }
+
+  /** Mean wrist height: 0 below hips, 1 up to mid-torso, 2 up to shoulders, 3 above shoulders. */
+  private detectIntensity(s: Smoothed, out: Intent[]): void {
+    const ws = [s.wrists.l, s.wrists.r].filter((w): w is Vec2 => !!w);
+    if (!s.shoulders || !s.hips || ws.length === 0) return;
+    const y = ws.reduce((sum, w) => sum + w.y, 0) / ws.length;
+    const shoulderY = mean(s.shoulders.l, s.shoulders.r).y;
+    const hipY = mean(s.hips.l, s.hips.r).y;
+    const midY = (shoulderY + hipY) / 2;
+    // Screen y grows downward, so a higher hand has a smaller y.
+    const levelAt = (v: number): Level => (v > hipY ? 0 : v > midY ? 1 : v > shoulderY ? 2 : 3);
+
+    let next = levelAt(y);
+    if (this.level !== undefined) {
+      // Only cross a boundary once the wrists are past it by the hysteresis margin.
+      const h = this.cfg.intensityHysteresis;
+      if (next > this.level) next = Math.max(this.level, levelAt(y + h)) as Level;
+      else if (next < this.level) next = Math.min(this.level, levelAt(y - h)) as Level;
+    }
+    if (next === this.level) return;
+    this.level = next;
+    out.push({ type: "intensity", level: next, t: s.t });
+  }
+
+  private detectSpread(s: Smoothed, out: Intent[]): void {
+    const { l, r } = s.wrists;
+    if (!l || !r || !s.shoulders) return;
+    const on = dist(l, r) > this.cfg.spreadRatio * dist(s.shoulders.l, s.shoulders.r);
+    if (on === this.spread) return;
+    this.spread = on;
+    out.push({ type: "spread", on, t: s.t });
+  }
+
+  /** Both fists held stops; after a stop, both hands open and held resumes. */
+  private detectStopResume(f: BodyFrame, out: Intent[]): void {
+    const { l, r } = f.hands;
+    const fists = !!l && !!r && l.open < this.cfg.fistOpenMax && r.open < this.cfg.fistOpenMax;
+    const open = !!l && !!r && l.open > this.cfg.resumeOpenMin && r.open > this.cfg.resumeOpenMin;
+    if (!this.stopped) {
+      if (held(this.fist, fists, f.t, this.cfg.fistHoldMs)) {
+        this.stopped = true;
+        out.push({ type: "stop", t: f.t });
+      }
+    } else if (held(this.resume, open, f.t, this.cfg.resumeHoldMs)) {
+      this.stopped = false;
+      out.push({ type: "resume", t: f.t });
+    }
+  }
+
+  /** A pinch on either hand, held. A fist is not a pinch even when thumb and index touch. */
+  private detectTihai(f: BodyFrame, out: Intent[]): void {
+    const pinching = HANDS.some((h) => {
+      const hand = f.hands[h];
+      return !!hand && hand.pinch < this.cfg.pinchMax && hand.open >= this.cfg.fistOpenMax;
+    });
+    if (held(this.pinch, pinching, f.t, this.cfg.pinchHoldMs)) out.push({ type: "tihai", t: f.t });
+  }
+
+  /**
+   * A nod is the head dipping and coming back up, each swing at least the minimum amplitude, with the time from
+   * the start of the dip to the return inside the allowed period.
+   */
+  private detectNod(s: Smoothed, out: Intent[]): void {
+    if (!s.head) {
+      this.nod = undefined;
+      return;
+    }
+    const pitch = s.head.nose.y - mean(s.head.ears.l, s.head.ears.r).y;
+    const amp = this.cfg.nodMinAmplitude;
+    const n = (this.nod ??= { dir: "up", ext: pitch, departT: s.t });
+
+    if (n.dir === "up") {
+      // Rising (head coming up): track the minimum and when the head last sat near it.
+      if (pitch < n.ext) n.ext = pitch;
+      if (pitch <= n.ext + amp / 2) n.departT = s.t;
+      if (pitch - n.ext >= amp) {
+        n.swingStartT = n.departT;
+        n.dir = "down";
+        n.ext = pitch;
+      }
+      return;
+    }
+    if (pitch > n.ext) n.ext = pitch;
+    if (n.ext - pitch < amp) return;
+    const period = n.swingStartT === undefined ? Infinity : s.t - n.swingStartT;
+    if (period >= this.cfg.nodMinPeriodMs && period <= this.cfg.nodMaxPeriodMs) out.push({ type: "nod", t: s.t });
+    n.dir = "up";
+    n.ext = pitch;
+    n.departT = s.t;
+    n.swingStartT = undefined;
+  }
+
+  /** Ear line rolled past the threshold and held; dir 1 is toward the user's right (screen right). */
+  private detectTilt(s: Smoothed, out: Intent[]): void {
+    let dir: -1 | 1 | undefined;
+    if (s.head) {
+      const { l, r } = s.head.ears;
+      const deg = (Math.atan2(r.y - l.y, r.x - l.x) * 180) / Math.PI;
+      if (Math.abs(deg) > this.cfg.tiltMinDeg) dir = deg > 0 ? 1 : -1;
+    }
+    if (dir !== this.tilt.dir) this.tilt = { fired: false, dir };
+    if (dir !== undefined && held(this.tilt, true, s.t, this.cfg.tiltHoldMs)) out.push({ type: "tilt", dir, t: s.t });
+  }
+}
+
+/** Advances a hold; true exactly once when `active` has lasted `ms`. Releasing re-arms it. */
+function held(h: Hold, active: boolean, t: number, ms: number): boolean {
+  if (!active) {
+    h.since = undefined;
+    h.fired = false;
+    return false;
+  }
+  h.since ??= t;
+  if (h.fired || t - h.since < ms) return false;
+  h.fired = true;
+  return true;
+}

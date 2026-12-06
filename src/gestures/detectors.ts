@@ -57,13 +57,16 @@ interface Smoothed {
 }
 
 interface StrikeState {
-  prev?: { y: number; t: number };
-  /** Consecutive frames above the strike speed; the motion is armed once this reaches strikeMinFastFrames. */
-  fastFrames: number;
-  /** Wrist y just before the first fast frame. */
-  startY: number;
-  /** Peak downward speed of the current motion. */
+  /** Previous filtered and raw wrist y. */
+  prev?: { y: number; rawY: number; t: number };
+  /** Raw wrist y where its current downward run began (its last local high point). */
+  descentRawY: number;
+  /** Raw wrist y where the armed motion began; undefined while not armed. */
+  startRawY?: number;
+  /** Peak downward filtered speed of the current motion. */
   peak: number;
+  /** A strike waiting for confirmation on a later frame. */
+  pending?: { intent: Extract<Intent, { type: "strike" }>; endRawY: number; travel: number };
   lastStrikeT: number;
 }
 
@@ -90,8 +93,8 @@ export class GestureEngine {
   private lastT = -Infinity;
 
   private readonly strikes: Record<Hand, StrikeState> = {
-    l: { fastFrames: 0, startY: 0, peak: 0, lastStrikeT: -Infinity },
-    r: { fastFrames: 0, startY: 0, peak: 0, lastStrikeT: -Infinity },
+    l: { descentRawY: 0, peak: 0, lastStrikeT: -Infinity },
+    r: { descentRawY: 0, peak: 0, lastStrikeT: -Infinity },
   };
   /** Last filtered wrist positions, held briefly through dropouts for intensity. */
   private readonly lastWrist: { l?: { p: Vec2; t: number }; r?: { p: Vec2; t: number } } = {};
@@ -172,30 +175,33 @@ export class GestureEngine {
     }
   }
 
-  /** A downward velocity spike on the filtered wrist, emitted where the motion ends. */
+  /**
+   * A downward speed spike on the filtered wrist, ended when the speed falls below strikeEndRatio of its peak.
+   * The candidate needs strikeMinTravel of raw downward travel and is confirmed on the next frame (see
+   * GestureConfig.strikeConfirmMs), which rejects outliers without depending on the frame rate.
+   */
   private detectStrike(hand: Hand, sm: Smoothed, f: BodyFrame, out: Intent[]): void {
     const s = this.strikes[hand];
     const wrist = sm.wrists[hand];
-    if (!wrist) {
+    const raw = f.wrists[hand];
+    this.confirmStrike(s, raw, f.t, out);
+    if (!wrist || !raw) {
       s.prev = undefined;
-      s.fastFrames = 0;
+      s.startRawY = undefined;
       s.peak = 0;
       return;
     }
     const prev = s.prev;
-    s.prev = { y: wrist.y, t: f.t };
+    s.prev = { y: wrist.y, rawY: raw.y, t: f.t };
+    // The filtered wrist lags, so measure travel from where the raw wrist started going down.
+    if (!prev || raw.y <= prev.rawY) s.descentRawY = raw.y;
     if (!prev) return;
 
     const down = (wrist.y - prev.y) / ((f.t - prev.t) / 1000);
-    if (s.fastFrames < this.cfg.strikeMinFastFrames) {
-      if (down < this.cfg.strikeMinSpeed) {
-        s.fastFrames = 0;
-        s.peak = 0;
-        return;
-      }
-      if (s.fastFrames === 0) s.startY = prev.y;
-      s.fastFrames++;
-      s.peak = Math.max(s.peak, down);
+    if (s.startRawY === undefined) {
+      if (down < this.cfg.strikeMinSpeed) return;
+      s.startRawY = s.descentRawY;
+      s.peak = down;
       return;
     }
     if (down > s.peak) {
@@ -205,19 +211,38 @@ export class GestureEngine {
     if (down >= s.peak * this.cfg.strikeEndRatio) return;
 
     const peak = s.peak;
-    s.fastFrames = 0;
+    const travel = raw.y - s.startRawY;
+    s.startRawY = undefined;
     s.peak = 0;
-    if (wrist.y - s.startY < this.cfg.strikeMinTravel) return;
+    if (travel < this.cfg.strikeMinTravel) return;
     if (f.t - s.lastStrikeT < this.cfg.strikeCooldownMs) return;
-    s.lastStrikeT = f.t;
-    out.push({
-      type: "strike",
-      hand,
-      at: { x: wrist.x, y: wrist.y },
-      open: (f.hands[hand]?.open ?? 0) > this.cfg.strikeOpenMin,
-      strength: Math.min(1, Math.max(0, peak / this.cfg.strikeFullSpeed)),
-      t: f.t,
-    });
+    s.pending = {
+      travel,
+      endRawY: raw.y,
+      intent: {
+        type: "strike",
+        hand,
+        at: { x: wrist.x, y: wrist.y },
+        open: (f.hands[hand]?.open ?? 0) > this.cfg.strikeOpenMin,
+        strength: Math.min(1, Math.max(0, peak / this.cfg.strikeFullSpeed)),
+        t: f.t,
+      },
+    };
+  }
+
+  /** Resolves a pending strike against a later frame's raw wrist. */
+  private confirmStrike(s: StrikeState, raw: Vec2 | undefined, t: number, out: Intent[]): void {
+    const p = s.pending;
+    if (!p) return;
+    if (!raw) {
+      if (t - p.intent.t < this.cfg.strikeConfirmMs) return;
+    } else if (p.endRawY - raw.y > p.travel * this.cfg.strikeMaxReturnRatio) {
+      s.pending = undefined;
+      return;
+    }
+    s.pending = undefined;
+    s.lastStrikeT = p.intent.t;
+    out.push(p.intent);
   }
 
   /**

@@ -16,12 +16,22 @@ export interface GestureConfig {
    */
   filterUnitsPerScreen: number;
 
-  /** Minimum peak downward wrist speed (screen heights/s) for a strike. */
+  /**
+   * Minimum filtered downward wrist speed (screen heights/s) that arms a strike. 1.4 rather than the original 1.6:
+   * at 15-20 fps the samples can miss the peak (a 0.15-in-100 ms strike reads 1.5/s at 20 fps), and the raw-travel
+   * check plus confirmation now reject outliers (glitch tests fail only from 1.2). Controller ruling.
+   */
   strikeMinSpeed: number;
-  /** Consecutive filtered frames that must exceed strikeMinSpeed, so a one-frame outlier is not a strike. */
-  strikeMinFastFrames: number;
-  /** Net downward wrist travel (screen heights) from motion start to the strike frame. */
+  /** Net downward travel of the RAW wrist (screen heights) from motion start to the strike's end frame. */
   strikeMinTravel: number;
+  /**
+   * A candidate strike is confirmed on the next frame that has the wrist: it is dropped if the raw wrist has come
+   * back up by more than strikeMaxReturnRatio of its travel (a one-frame outlier snapping back). If the wrist stays
+   * missing (motion blur at the end of a fast strike), the candidate is emitted once this long has passed. The
+   * strike keeps its original end position and time, so timing is not delayed by the wait.
+   */
+  strikeConfirmMs: number;
+  strikeMaxReturnRatio: number;
   /** The strike fires when downward speed falls below this fraction of its peak. */
   strikeEndRatio: number;
   /** Peak speed that maps to strength 1. */
@@ -71,9 +81,10 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   filterDCutoff: 1.0,
   filterUnitsPerScreen: 1000,
 
-  strikeMinSpeed: 1.6,
-  strikeMinFastFrames: 2,
+  strikeMinSpeed: 1.4,
   strikeMinTravel: 0.06,
+  strikeConfirmMs: 60,
+  strikeMaxReturnRatio: 0.5,
   strikeEndRatio: 0.3,
   strikeFullSpeed: 4,
   strikeOpenMin: 0.5,

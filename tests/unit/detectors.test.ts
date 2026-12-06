@@ -385,3 +385,61 @@ describe("GestureEngine review fixes", () => {
     ]);
   });
 });
+
+describe("GestureEngine strike frame-rate independence", () => {
+  /** Count strikes for one right-hand sweep (cosine ease from y 0.35) starting at 500 ms plus a phase offset. */
+  const strikesFor = (fps: number, travel: number, dur: number, phase: number) => {
+    const engine = new GestureEngine();
+    const step = 1000 / fps;
+    const off = 500 + phase * step;
+    const intents: Intent[] = [];
+    for (let k = 0; k < 2 * fps; k++) {
+      const t = k * step - off;
+      const u = t <= 0 ? 0 : t >= dur ? 1 : (1 - Math.cos((Math.PI * t) / dur)) / 2;
+      intents.push(...engine.update(frame(k * step, { r: { x: 0.66, y: 0.35 + travel * u } })));
+    }
+    return ofType(intents, "strike");
+  };
+  const registered = (fps: number, travel: number, dur: number) => {
+    let hits = 0;
+    for (let p = 0; p < 10; p++) if (strikesFor(fps, travel, dur, p / 10).length === 1) hits++;
+    return hits;
+  };
+
+  const STRIKES: Array<[travel: number, dur: number]> = [
+    [0.15, 100],
+    [0.2, 100],
+    [0.25, 120],
+    [0.3, 33],
+  ];
+  for (const fps of [30, 24, 20]) {
+    it.each(STRIKES)(`registers %s in %i ms at every phase at ${fps} fps`, (travel, dur) => {
+      expect(registered(fps, travel, dur)).toBe(10);
+    });
+  }
+
+  it("registers 0.20 in 100 ms at every phase at 15 fps", () => {
+    expect(registered(15, 0.2, 100)).toBe(10);
+  });
+
+  it("reports the end position and end time, not the confirmation frame", () => {
+    const [s] = strikesFor(30, 0.2, 100, 0);
+    expect(s?.at.y).toBeGreaterThan(0.5);
+    // The hand arrives at 600 ms; the candidate ends within two frames of that, the confirmation one frame later.
+    expect(s?.t).toBeLessThanOrEqual(700);
+  });
+
+  it("drops a candidate whose raw wrist snaps back up on the next frame", () => {
+    // Two frames 0.12 down, then back: the second frame ends the filtered motion with the raw wrist still down.
+    const REST: Vec2 = { x: 0.66, y: 0.46 };
+    for (const size of [0.12, 0.2, 0.3]) {
+      const intents = run(
+        seq(0, 2000, (ms) => {
+          const k = Math.round(ms / (1000 / FPS));
+          return { r: k === 30 || k === 31 ? { x: REST.x, y: REST.y + size } : REST };
+        }),
+      );
+      expect(ofType(intents, "strike")).toHaveLength(0);
+    }
+  });
+});

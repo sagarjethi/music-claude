@@ -1,0 +1,255 @@
+import type { AudioEngine } from "../engine/audioEngine";
+import { TALAS, nextSamTime, nextSixteenthTime, nextVibhagTime, posAt, sixteenthDur, type Tala } from "../engine/tala";
+import type { Intent } from "../gestures/intents";
+import { TIRAKITA, bolToStrokes, type Bol } from "../instruments/bols";
+import { DEFAULT_STAGE, hitTest, toStage, type Layout, type StageView } from "../layout/stageLayout";
+import type { Template } from "../templates";
+
+type Level = 0 | 1 | 2 | 3;
+
+/** The softest strike still sounds clearly; strength scales the rest of the range. */
+const MIN_VELOCITY = 0.3;
+const BACKING_VELOCITY = 0.7;
+const SAM_VELOCITY = 0.85;
+/** Strikes needed within STRIKE_WINDOW_S to start the backing without a nod. */
+const STRIKES_TO_START = 4;
+const STRIKE_WINDOW_S = 4;
+/**
+ * The tihai, one bol per sixteenth: Dha - - Dha - - Dha, a phrase played three times so the last Dha lands on
+ * Sam. Templates do not carry a tihai yet, so Jam mode uses this one for every template.
+ */
+const TIHAI: readonly Bol[] = ["Dha", "-", "-", "Dha", "-", "-", "Dha"];
+/** A tihai asked for with fewer beats than this before the next Sam lands on the Sam after. */
+const TIHAI_MIN_BEATS = 2;
+/** Half a sixteenth at any sane tempo: absorbs float error when comparing grid times. */
+const EPS = 1e-6;
+
+/** A value that changes at given times, so a decision taken now can apply at a later grid line. */
+class Timeline<T> {
+  private readonly changes: { at: number; value: T }[];
+
+  constructor(initial: T) {
+    this.changes = [{ at: -Infinity, value: initial }];
+  }
+
+  /** From `at` on the value is `value`; any change already planned at or after `at` is dropped. */
+  set(at: number, value: T): void {
+    while (this.changes.length > 1 && (this.changes[this.changes.length - 1]?.at ?? -Infinity) >= at - EPS) {
+      this.changes.pop();
+    }
+    this.changes.push({ at, value });
+  }
+
+  /** Times of the planned changes after `t`. */
+  changesAfter(t: number): number[] {
+    return this.changes.filter((c) => c.at > t + EPS).map((c) => c.at);
+  }
+
+  valueAt(t: number): T {
+    let v = this.changes[0]!.value;
+    for (const c of this.changes) if (c.at <= t + EPS) v = c.value;
+    return v;
+  }
+}
+
+/**
+ * Jam mode: the player's strikes are quantized to the next sixteenth of the tala grid and played on the
+ * instrument zone they hit, over a backing theka that starts on Sam once the player nods or plays four strikes
+ * within 4 s. The theka is scheduled one beat at a time from the engine's lookahead scheduler.
+ */
+export class JamMode {
+  private readonly tala: Tala;
+  private readonly beatDur: number;
+  private readonly level = new Timeline<Level>(1);
+  private readonly theka = new Timeline<boolean>(false);
+  /** False from the beat after a stop gesture until the Sam after resume. */
+  private readonly active = new Timeline<boolean>(true);
+  private readonly present = new Timeline<boolean>(true);
+  private readonly spread = new Timeline<boolean>(false);
+  /** Spans [from, sam] during which a tihai replaces the theka. */
+  private tihais: { from: number; sam: number }[] = [];
+  /** Set by the stop gesture: strikes are ignored until resume. */
+  private stopped = false;
+  private disposed = false;
+  private recentStrikes: number[] = [];
+  private started = false;
+  /** Bumped by stop() so beats already queued on the scheduler do nothing. */
+  private generation = 0;
+
+  constructor(
+    private readonly engine: AudioEngine,
+    private readonly template: Template,
+    private readonly layoutRef: () => Layout,
+    private readonly view: StageView = DEFAULT_STAGE,
+  ) {
+    this.tala = TALAS[template.tala];
+    this.beatDur = 60 / template.bpm;
+  }
+
+  /** Reacts to one intent. `now` is the AudioContext time; quantizing uses it, not the intent's own timestamp. */
+  handle(i: Intent, now: number): void {
+    if (this.disposed) return;
+    switch (i.type) {
+      case "strike":
+        this.strike(i, now);
+        break;
+      case "nod":
+        this.startBacking(now);
+        break;
+      case "intensity":
+        this.level.set(nextVibhagTime(now, this.engine.startTime, this.template.bpm, this.tala), i.level);
+        break;
+      case "spread": {
+        const sam = this.nextSam(now);
+        this.spread.set(sam, i.on);
+        this.applyLayers(sam);
+        break;
+      }
+      case "tihai":
+        this.tihai(now);
+        break;
+      case "stop": {
+        if (this.stopped) break;
+        this.stopped = true;
+        const beat = this.nextBeat(now);
+        this.active.set(beat, false);
+        this.applyLayers(beat);
+        break;
+      }
+      case "resume": {
+        if (!this.stopped) break;
+        this.stopped = false;
+        const sam = this.nextSam(now);
+        this.active.set(sam, true);
+        this.applyLayers(sam);
+        break;
+      }
+      case "presence":
+        if (i.present) {
+          const sam = this.nextSam(now);
+          this.present.set(sam, true);
+          this.applyLayers(sam);
+        } else {
+          this.present.set(now, false);
+          this.applyLayers(now);
+        }
+        break;
+    }
+  }
+
+  /** Ends Jam mode: the backing stops queuing beats and every layer fades out now. */
+  stop(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.generation++;
+    const now = this.engine.now;
+    for (const layer of ["rhythm", "melody", "drone"]) this.engine.setLayer(layer, false, now);
+  }
+
+  private strike(i: Extract<Intent, { type: "strike" }>, now: number): void {
+    if (this.stopped) return;
+    const hit = hitTest(toStage(i.at, this.view), this.layoutRef(), this.template);
+    if (!hit) return;
+    // A closed hand on the dayan rim is a damped slap.
+    const stroke = hit.instrument === "dayan" && hit.zone.stroke === "na" && !i.open ? "te" : hit.zone.stroke;
+    const time = nextSixteenthTime(now, this.engine.startTime, this.template.bpm);
+    const velocity = MIN_VELOCITY + (1 - MIN_VELOCITY) * Math.min(1, Math.max(0, i.strength));
+    this.engine.playStroke(hit.instrument, stroke, time, velocity, { source: "player", zoneId: hit.zone.id });
+
+    this.recentStrikes = [...this.recentStrikes.filter((t) => t > now - STRIKE_WINDOW_S), now];
+    if (this.recentStrikes.length >= STRIKES_TO_START) this.startBacking(now);
+  }
+
+  private startBacking(now: number): void {
+    if (this.started) return;
+    this.started = true;
+    const sam = this.nextSam(now);
+    this.theka.set(sam, true);
+    this.applyLayers(sam);
+    this.queueBeat(Math.round((sam - this.engine.startTime) / this.beatDur), this.generation);
+  }
+
+  /** Queues beat number `n` (counted from the grid start); when it fires it plays and queues the next beat. */
+  private queueBeat(n: number, generation: number): void {
+    this.engine.schedule(this.engine.startTime + n * this.beatDur, (time) => {
+      if (generation !== this.generation) return;
+      this.queueBeat(n + 1, generation);
+      if (this.thekaPlays(time)) this.playBeat(time);
+    });
+  }
+
+  private thekaPlays(t: number): boolean {
+    const inTihai = this.tihais.some((w) => t > w.from - this.beatDur + EPS && t <= w.sam + EPS);
+    return this.theka.valueAt(t) && this.active.valueAt(t) && this.present.valueAt(t) && !inTihai;
+  }
+
+  /**
+   * Sets each layer for the state from `at`, then again at every change already planned after it, because
+   * setting a layer cancels its later automation. The drone runs once the backing has started, unless stopped.
+   */
+  private applyLayers(at: number): void {
+    const later = [this.active, this.present, this.spread].flatMap((tl) => tl.changesAfter(at));
+    for (const t of [at, ...new Set(later)].sort((a, b) => a - b)) {
+      const active = this.active.valueAt(t);
+      const present = this.present.valueAt(t);
+      this.engine.setLayer("rhythm", active && present, t);
+      this.engine.setLayer("melody", active && present && this.spread.valueAt(t), t);
+      this.engine.setLayer("drone", active && this.started, t);
+    }
+  }
+
+  private tihai(now: number): void {
+    if (this.stopped) return;
+    const next = this.nextSam(now);
+    const sam = (next - now) / this.beatDur < TIHAI_MIN_BEATS ? this.nextSam(next) : next;
+    const d = sixteenthDur(this.template.bpm);
+    const from = sam - (TIHAI.length - 1) * d;
+    this.tihais = [...this.tihais.filter((w) => w.sam > now), { from, sam }];
+    const voice = this.template.layers.rhythm;
+    TIHAI.forEach((bol, k) => {
+      if (bol === "-") return;
+      const generation = this.generation;
+      this.engine.schedule(from + k * d, (time) => {
+        if (generation !== this.generation || !this.active.valueAt(time)) return;
+        const velocity = k === TIHAI.length - 1 ? 1 : SAM_VELOCITY;
+        for (const stroke of bolToStrokes(bol)) this.engine.playStroke(voice, stroke, time, velocity, { source: "backing", bol });
+      });
+    });
+  }
+
+  private playBeat(time: number): void {
+    const { beat } = posAt(time + EPS, this.engine.startTime, this.template.bpm, this.tala);
+    const bol = this.bolAt(this.template.patterns[this.level.valueAt(time)], beat);
+    const velocity = beat === 0 ? SAM_VELOCITY : BACKING_VELOCITY;
+    const voice = this.template.layers.rhythm;
+    if (bol === "Tirakita") {
+      const d = sixteenthDur(this.template.bpm);
+      TIRAKITA.forEach((stroke, k) => {
+        this.engine.playStroke(voice, stroke, time + k * d, velocity, { source: "backing", bol });
+      });
+      return;
+    }
+    for (const stroke of bolToStrokes(bol)) this.engine.playStroke(voice, stroke, time, velocity, { source: "backing", bol });
+  }
+
+  /** The pattern's bol for tala beat `beat`; patterns list one row of bols per vibhag. */
+  private bolAt(pattern: Bol[][], beat: number): Bol {
+    let first = 0;
+    for (const [v, len] of this.tala.vibhags.entries()) {
+      if (beat < first + len) return pattern[v]?.[beat - first] ?? "-";
+      first += len;
+    }
+    return "-";
+  }
+
+  /** Next beat boundary strictly after `t`. */
+  private nextBeat(t: number): number {
+    const start = this.engine.startTime;
+    if (t < start) return start;
+    return start + (Math.floor((t - start) / this.beatDur + EPS) + 1) * this.beatDur;
+  }
+
+  private nextSam(t: number): number {
+    return nextSamTime(t, this.engine.startTime, this.template.bpm, this.tala);
+  }
+}

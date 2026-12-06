@@ -4,6 +4,7 @@
  * through the real toBodyFrame, so the fixtures exercise the production conversion.
  * Run: npm run fixtures (writes tests/fixtures/bodyframes/*.json). Real captures: dev server with ?recordFrames.
  */
+import { pathToFileURL } from "node:url";
 import type { HandLandmarkerResult, NormalizedLandmark, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
 import { toBodyFrame, type BodyFrame, type Vec2 } from "../../src/tracking/bodyFrame.ts";
 
@@ -116,7 +117,7 @@ export function serialize(frames: BodyFrame[]): string {
   return `[\n${frames.map((f) => JSON.stringify(f, round)).join(",\n")}\n]\n`;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { writeFileSync } = await import("node:fs");
   const dir = new URL("./bodyframes/", import.meta.url);
   writeFileSync(new URL("strike-right.json", dir), serialize(makeStrikeRight()));

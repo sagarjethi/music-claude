@@ -118,4 +118,17 @@ describe("toBodyFrame", () => {
     expect(f.wrists.r?.x).toBeCloseTo(0.69);
     expect(f.wrists.l?.x).toBeCloseTo(0.34);
   });
+
+  it("clamps hand landmarks that fall outside the frame to 0..1", () => {
+    const points = handPoints("flat", 0.3, 0.6);
+    points[8] = { ...points[8]!, x: -0.2, y: 1.3 };
+    points[20] = { ...points[20]!, x: 1.4, y: -0.1 };
+    const f = toBodyFrame(0, null, hands({ label: "Left", points }));
+    expect(f.hands.r?.landmarks[8]).toEqual({ x: 1, y: 1 });
+    expect(f.hands.r?.landmarks[20]).toEqual({ x: 0, y: 0 });
+    for (const p of f.hands.r?.landmarks ?? []) {
+      expect(p.x).toBeGreaterThanOrEqual(0);
+      expect(p.y).toBeLessThanOrEqual(1);
+    }
+  });
 });

@@ -69,7 +69,8 @@ function openness(lm: Vec2[]): number {
 
 function toHandFrame(raw: NormalizedLandmark[]): HandFrame | undefined {
   if (raw.length < 21 || raw.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) return undefined;
-  const landmarks = raw.map(mirror);
+  // Hand landmarks can be extrapolated past the frame edge; keep them on screen.
+  const landmarks = raw.map((p) => ({ x: clamp01(1 - p.x), y: clamp01(p.y) }));
   const [wrist, thumb, index, middle] = [landmarks[WRIST], landmarks[THUMB_TIP], landmarks[INDEX_TIP], landmarks[MIDDLE_MCP]];
   const palm = wrist && middle ? dist(wrist, middle) : 0;
   const pinch = palm > 0 && thumb && index ? dist(thumb, index) / palm : 0;

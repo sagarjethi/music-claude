@@ -1,87 +1,148 @@
-import type { HandLandmarker, PoseLandmarker } from "@mediapipe/tasks-vision";
+import type { HandLandmarkerResult, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
 import { toBodyFrame, type BodyFrame } from "./bodyFrame";
 
 export type TrackerMode = "full" | "poseOnly";
 
 export interface Tracker {
-  start(video: HTMLVideoElement, onFrame: (f: BodyFrame) => void): Promise<void>;
+  /** `onError` fires once if tracking gives up; a final `present: false` frame is emitted first. */
+  start(video: HTMLVideoElement, onFrame: (f: BodyFrame) => void, onError?: (e: Error) => void): Promise<void>;
   stop(): void;
   readonly fps: number;
   setMode(m: TrackerMode): void;
 }
 
-const WINDOW_MS = 1000;
-const MIN_FPS = 20;
-const LOW_FPS_HOLD_MS = 2000;
+export type Delegate = "GPU" | "CPU";
 
-/** Rolling fps over the last second, plus the "below 20 fps for 2 s" degrade rule. */
+/** The slice of PoseLandmarker / HandLandmarker the tracker uses. */
+export interface Detectors {
+  pose: { detectForVideo(src: TexImageSource, timestamp: number): PoseLandmarkerResult; close(): void };
+  hands: { detectForVideo(src: TexImageSource, timestamp: number): HandLandmarkerResult; close(): void };
+}
+
+export interface TrackerDeps {
+  loadLandmarkers?: (delegate: Delegate) => Promise<Detectors>;
+}
+
+export type GovernorVerdict = "slow" | "fast";
+
+const WINDOW_MS = 1000;
+/** Inference slower than 20 fps worth of budget. */
+const SLOW_INFER_MS = 1000 / 20;
+const SLOW_HOLD_MS = 2000;
+const FAST_INFER_MS = 30;
+const FAST_HOLD_MS = 5000;
+const MAX_CONSECUTIVE_FAILURES = 30;
+
+/**
+ * Rolling fps (successful frames in the last second) plus the degrade and recover rules, judged on
+ * inference time rather than callback rate so a slow camera with fast inference is not degraded.
+ * Verdicts: "slow" when mean inference stays above 50 ms for 2 s, "fast" when it stays under 30 ms for 5 s.
+ */
 export class FpsGovernor {
   private stamps: number[] = [];
-  private firstAt: number | undefined;
-  private lowSince: number | undefined;
+  private samples: Array<{ t: number; ms: number }> = [];
+  private judgeFrom: number | undefined;
+  private slowSince: number | undefined;
+  private fastSince: number | undefined;
 
   get fps(): number {
     return this.stamps.length;
   }
 
-  /** Records a processed frame at `now` (ms). Returns true when tracking should degrade. */
-  tick(now: number): boolean {
-    this.firstAt ??= now;
+  /** Records a successful frame at `now` whose detection took `inferMs`. */
+  tick(now: number, inferMs: number): GovernorVerdict | null {
     this.stamps.push(now);
+    this.samples.push({ t: now, ms: inferMs });
     while (this.stamps.length && this.stamps[0]! <= now - WINDOW_MS) this.stamps.shift();
-    if (now - this.firstAt < WINDOW_MS) return false; // not a full window yet
-    if (this.fps >= MIN_FPS) {
-      this.lowSince = undefined;
-      return false;
+    while (this.samples.length && this.samples[0]!.t <= now - WINDOW_MS) this.samples.shift();
+    this.judgeFrom ??= now;
+    if (now - this.judgeFrom < WINDOW_MS) return null; // not a full window yet
+    const mean = this.samples.reduce((s, x) => s + x.ms, 0) / this.samples.length;
+    if (mean > SLOW_INFER_MS) {
+      this.fastSince = undefined;
+      this.slowSince ??= now;
+      return now - this.slowSince >= SLOW_HOLD_MS ? "slow" : null;
     }
-    this.lowSince ??= now;
-    return now - this.lowSince >= LOW_FPS_HOLD_MS;
+    this.slowSince = undefined;
+    if (mean < FAST_INFER_MS) {
+      this.fastSince ??= now;
+      return now - this.fastSince >= FAST_HOLD_MS ? "fast" : null;
+    }
+    this.fastSince = undefined;
+    return null;
+  }
+
+  /** Starts judging afresh (after a mode change) while keeping the fps reading. */
+  resetJudgement(): void {
+    this.samples = [];
+    this.judgeFrom = undefined;
+    this.slowSince = undefined;
+    this.fastSince = undefined;
   }
 
   reset(): void {
     this.stamps = [];
-    this.firstAt = undefined;
-    this.lowSince = undefined;
+    this.resetJudgement();
   }
 }
 
-type Landmarkers = { pose: PoseLandmarker; hands: HandLandmarker };
-let landmarkers: Promise<Landmarkers> | undefined;
+/** Creates two closable resources together; if either fails, closes the one that succeeded. */
+export async function createPair<A extends { close(): void }, B extends { close(): void }>(
+  makeA: () => Promise<A>,
+  makeB: () => Promise<B>,
+): Promise<[A, B]> {
+  const [a, b] = await Promise.allSettled([makeA(), makeB()]);
+  if (a.status === "fulfilled" && b.status === "fulfilled") return [a.value, b.value];
+  if (a.status === "fulfilled") a.value.close();
+  if (b.status === "fulfilled") b.value.close();
+  throw a.status === "rejected" ? a.reason : (b as PromiseRejectedResult).reason;
+}
 
-async function createLandmarkers(delegate: "GPU" | "CPU"): Promise<Landmarkers> {
+async function createLandmarkers(delegate: Delegate): Promise<Detectors> {
   const { FilesetResolver, HandLandmarker, PoseLandmarker } = await import("@mediapipe/tasks-vision");
   const fileset = await FilesetResolver.forVisionTasks("/mediapipe/wasm");
-  const [pose, hands] = await Promise.all([
-    PoseLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: "/mediapipe/pose_landmarker_lite.task", delegate },
-      runningMode: "VIDEO",
-      numPoses: 1,
-    }),
-    HandLandmarker.createFromOptions(fileset, {
-      baseOptions: { modelAssetPath: "/mediapipe/hand_landmarker.task", delegate },
-      runningMode: "VIDEO",
-      numHands: 2,
-    }),
-  ]);
+  const [pose, hands] = await createPair(
+    () =>
+      PoseLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: "/mediapipe/pose_landmarker_lite.task", delegate },
+        runningMode: "VIDEO",
+        numPoses: 1,
+      }),
+    () =>
+      HandLandmarker.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: "/mediapipe/hand_landmarker.task", delegate },
+        runningMode: "VIDEO",
+        numHands: 2,
+      }),
+  );
   return { pose, hands };
 }
 
-/** Loads the self-hosted models once per page; falls back to CPU when the GPU delegate is unavailable. */
-function loadLandmarkers(): Promise<Landmarkers> {
-  if (!landmarkers) {
-    const loading = createLandmarkers("GPU").catch((err: unknown) => {
-      console.warn("GPU delegate unavailable, using CPU", err);
-      return createLandmarkers("CPU");
-    });
-    landmarkers = loading;
-    loading.catch(() => {
-      if (landmarkers === loading) landmarkers = undefined; // allow a retry after a failed load
-    });
-  }
-  return landmarkers;
+/**
+ * Landmarkers are loaded once per page and delegate and shared, so only one tracker may run at a time
+ * (VIDEO-mode landmarkers need strictly increasing timestamps from a single stream).
+ * Closing either detector evicts the cache entry so a later load creates fresh ones.
+ */
+const shared = new Map<Delegate, Promise<Detectors>>();
+function loadShared(delegate: Delegate): Promise<Detectors> {
+  const cached = shared.get(delegate);
+  if (cached) return cached;
+  const evict = () => {
+    if (shared.get(delegate) === loading) shared.delete(delegate);
+  };
+  const loading: Promise<Detectors> = createLandmarkers(delegate).then((d) => ({
+    pose: { detectForVideo: (s, t) => d.pose.detectForVideo(s, t), close: () => (evict(), d.pose.close()) },
+    hands: { detectForVideo: (s, t) => d.hands.detectForVideo(s, t), close: () => (evict(), d.hands.close()) },
+  }));
+  shared.set(delegate, loading);
+  loading.catch(evict); // allow a retry after a failed load
+  return loading;
 }
 
-export function createMediaPipeTracker(): Tracker {
+const toError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
+
+export function createMediaPipeTracker(deps: TrackerDeps = {}): Tracker {
+  const load = deps.loadLandmarkers ?? loadShared;
   const governor = new FpsGovernor();
   let mode: TrackerMode = "full";
   let stopLoop: (() => void) | undefined;
@@ -99,46 +160,96 @@ export function createMediaPipeTracker(): Tracker {
     return half;
   }
 
+  async function loadWithFallback(): Promise<{ detectors: Detectors; delegate: Delegate }> {
+    try {
+      return { detectors: await load("GPU"), delegate: "GPU" };
+    } catch (err) {
+      console.warn("GPU delegate unavailable, using CPU", err);
+      return { detectors: await load("CPU"), delegate: "CPU" };
+    }
+  }
+
   const tracker: Tracker = {
     get fps() {
       return governor.fps;
     },
     setMode(m) {
+      if (m !== mode) governor.resetJudgement();
       mode = m;
     },
-    async start(video, onFrame) {
+    async start(video, onFrame, onError) {
       tracker.stop();
       const gen = generation;
-      const { pose, hands } = await loadLandmarkers();
+      let { detectors, delegate } = await loadWithFallback();
       if (gen !== generation) return; // stopped while the models were loading
       governor.reset();
       let running = true;
+      let switching = false;
+      let failures = 0;
       let handle = 0;
       let lastTs = -1;
-      let reported = false;
       const useVfc = typeof video.requestVideoFrameCallback === "function";
       const schedule = () => {
         handle = useVfc ? video.requestVideoFrameCallback(step) : requestAnimationFrame(step);
       };
+
+      const giveUp = (err: Error, t: number) => {
+        tracker.stop();
+        onFrame({ t, present: false, wrists: {}, hands: {} });
+        onError?.(err);
+      };
+
+      /** After repeated GPU failures, re-create the detectors once on CPU. */
+      const switchToCpu = (t: number) => {
+        switching = true;
+        detectors.pose.close();
+        detectors.hands.close();
+        load("CPU").then(
+          (d) => {
+            if (!running) return;
+            detectors = d;
+            delegate = "CPU";
+            failures = 0;
+            switching = false;
+            governor.resetJudgement();
+          },
+          (err: unknown) => running && giveUp(toError(err), t),
+        );
+      };
+
       const step = () => {
         if (!running) return;
-        if (video.readyState >= 2 && video.videoWidth > 0) {
+        if (!switching && video.readyState >= 2 && video.videoWidth > 0) {
           // detectForVideo needs strictly increasing timestamps.
           const now = Math.max(performance.now(), lastTs + 0.001);
           lastTs = now;
+          let frame: BodyFrame;
+          let inferMs: number;
           try {
             const img = source(video);
-            const poseResult = pose.detectForVideo(img, now);
-            const handResult = mode === "full" ? hands.detectForVideo(img, now) : null;
-            onFrame(toBodyFrame(now, poseResult, handResult));
+            const started = performance.now();
+            const poseResult = detectors.pose.detectForVideo(img, now);
+            const handResult = mode === "full" ? detectors.hands.detectForVideo(img, now) : null;
+            inferMs = performance.now() - started;
+            frame = toBodyFrame(now, poseResult, handResult);
           } catch (err) {
-            if (!reported) console.error("tracking frame failed", err);
-            reported = true;
+            if (++failures >= MAX_CONSECUTIVE_FAILURES) {
+              if (delegate === "GPU") switchToCpu(now);
+              else return giveUp(toError(err), now);
+            }
+            schedule();
+            return;
           }
-          if (governor.tick(now) && mode === "full") tracker.setMode("poseOnly");
+          failures = 0;
+          onFrame(frame);
+          if (!running) return; // onFrame may stop the tracker
+          const verdict = governor.tick(now, inferMs);
+          if (verdict === "slow" && mode === "full") tracker.setMode("poseOnly");
+          if (verdict === "fast" && mode === "poseOnly") tracker.setMode("full");
         }
         schedule();
       };
+
       stopLoop = () => {
         running = false;
         if (useVfc) video.cancelVideoFrameCallback(handle);

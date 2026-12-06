@@ -28,4 +28,17 @@ describe("openCamera", () => {
     expect(err).toBeInstanceOf(CameraError);
     expect((err as CameraError).kind).toBe("other");
   });
+
+  it("stops the stream tracks when the video cannot start playing", async () => {
+    const track = { stop: vi.fn() };
+    const stream = { getTracks: () => [track] } as unknown as MediaStream;
+    stubGetUserMedia(() => Promise.resolve(stream));
+    vi.stubGlobal("document", {
+      createElement: () => ({ play: () => Promise.reject(domError("NotAllowedError")) }),
+    });
+    const err = await openCamera().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CameraError);
+    expect((err as CameraError).kind).toBe("other");
+    expect(track.stop).toHaveBeenCalledOnce();
+  });
 });

@@ -53,6 +53,8 @@ export function mountRecordFrames(root: HTMLElement): void {
         dot(f.wrists.r, "#ffd166", 8);
         for (const h of [f.hands.l, f.hands.r]) h?.landmarks.forEach((p) => dot(p, "#ffffffaa", 2));
         status.textContent = `${tracker.fps} fps${captured ? `, recording ${captured.length} frames` : ""}`;
+      }, (err) => {
+        status.textContent = `Tracking stopped: ${err.message}`;
       });
       recBtn.disabled = false;
     } catch (err) {

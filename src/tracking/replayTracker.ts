@@ -16,7 +16,7 @@ const nextTick = (cb: () => void): (() => void) => {
  */
 export function createReplayTracker(frames: BodyFrame[]): Tracker {
   const governor = new FpsGovernor();
-  let cancel: (() => void) | undefined;
+  let stopPlayback: (() => void) | undefined;
 
   const tracker: Tracker = {
     get fps() {
@@ -32,20 +32,27 @@ export function createReplayTracker(frames: BodyFrame[]): Tracker {
       if (!first) return;
       const t0 = performance.now();
       let i = 0;
+      let running = true;
+      let cancelTick: () => void = () => {};
       const step = () => {
         const elapsed = performance.now() - t0;
-        for (let f = frames[i]; f && f.t - first.t <= elapsed; f = frames[++i]) {
+        // onFrame may call stop(); `running` is re-checked before every emit and before rescheduling.
+        for (let f = frames[i]; running && f && f.t - first.t <= elapsed; f = frames[++i]) {
           const t = t0 + (f.t - first.t);
-          governor.tick(t);
+          governor.tick(t, 0);
           onFrame({ ...f, t });
         }
-        cancel = i < frames.length ? nextTick(step) : undefined;
+        if (running && i < frames.length) cancelTick = nextTick(step);
       };
-      cancel = nextTick(step);
+      stopPlayback = () => {
+        running = false;
+        cancelTick();
+      };
+      cancelTick = nextTick(step);
     },
     stop() {
-      cancel?.();
-      cancel = undefined;
+      stopPlayback?.();
+      stopPlayback = undefined;
     },
   };
   return tracker;

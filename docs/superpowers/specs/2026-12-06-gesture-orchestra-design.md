@@ -23,7 +23,7 @@ The demos that spread are the ones that hand people a postable video, so the rec
 - Play-along mode: cues show what to hit; the app scores each hit and shows a result.
 - Record a 9:16 clip (camera + backdrop + instruments + visuals + audio, plus the score in Play-along) and share or download it in one tap.
 - Several templates, each with its own look, instruments, tala and tempo.
-- Everything runs on the device: no server, no upload, no account.
+- Everything runs on the device, with no account. The only network write is an opt-in, per-clip submission to the shared gallery (decided by Sagar, 2026-12-06).
 - Works on desktop Chrome/Safari/Edge, and on phones propped up with the person standing back.
 
 ## Non-goals (v1)
@@ -40,7 +40,7 @@ The demos that spread are the ones that hand people a postable video, so the rec
 - Any sound landing audibly off the beat in Jam mode.
 - Play-along judging a correctly timed hit as a miss because of camera latency.
 - Visuals dropping below about 30 fps on a mid-range laptop.
-- Camera video or recordings leaving the device.
+- Camera video leaving the device, or any recording leaving it without the user's explicit per-clip consent.
 - A recorded clip that looks worse than what the user saw live.
 - Gestures that need a tutorial to discover.
 
@@ -63,6 +63,8 @@ The demos that spread are the ones that hand people a postable video, so the rec
 Sagar picked A.
 
 ## Decisions from Sagar
+
+- Shared public gallery of recordings, with opt-in per-clip submission and a consent box (2026-12-06).
 
 - Browser app.
 - Hackathon demo soon: thin layers first.
@@ -215,7 +217,10 @@ Stretch: **Beat poster export** - a generated SVG/PNG "rhythm mandala" from the 
 
 ### Privacy
 
-The camera feed and recordings never leave the device; the start screen says so in one line.
+The camera feed never leaves the device.
+A recording is uploaded only when the user submits that clip to the shared gallery (Vercel Blob) from the preview sheet; the Submit button stays disabled until they tick a consent box saying the video, face and audio will be public.
+The start screen says: "Your camera stays on your device. Nothing is uploaded unless you choose to submit a reel."
+Bundled samples are MIT, CC0, CC-BY 3.0 or CC-BY 4.0, listed in public/samples/LICENSES.md; CC-BY sources are credited in the app's credits.
 
 ### Performance targets
 

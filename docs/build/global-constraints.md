@@ -1,8 +1,8 @@
 ## Global Constraints
 
 - Never use the em dash character in code, copy or docs; use a plain hyphen.
-- No server, no upload, no account: camera frames and recordings never leave the device.
-- Start screen copy includes one privacy line: "Your camera stays on your device. Nothing is uploaded."
+- Camera frames never leave the device. A recording leaves the device only when the user submits that one clip to the shared gallery from the preview sheet, after ticking a consent box that the video, face and audio will be public. No account, no automatic upload.
+- Start screen copy includes one privacy line: "Your camera stays on your device. Nothing is uploaded unless you choose to submit a reel."
 - MediaPipe models and WASM are self-hosted under `public/mediapipe/`; no runtime CDN fetch.
 - Audio scheduler: 25 ms timer, 100 ms lookahead window.
 - Talas: teentaal 16 beats, keherwa 8, dadra 6; each beat subdivided into 4 sixteenths; Sam marked X, Khali marked O.

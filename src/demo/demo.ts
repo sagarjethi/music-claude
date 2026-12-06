@@ -2,6 +2,7 @@ import { FilesetResolver, HandLandmarker, ImageSegmenter, type ImageSegmenterRes
 import { Mixer } from "../engine/mixer";
 import { TALAS, nextSamTime, nextSixteenthTime, nextVibhagTime, posAt, sixteenthDur } from "../engine/tala";
 import { Looper } from "./looper";
+import { REF_HAND, StrikeDetector, type HandSample } from "./strikeDetector";
 import { thekaFor } from "./compositions";
 import { TempoFollower } from "./tempo";
 import { Accompanist, type Reaction } from "./accompanist";
@@ -630,46 +631,44 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
    * measured between capture timestamps. A strike fires on a fast downward flick that lands in a zone; the
    * hand then has to slow down or lift (re-arm) before it can strike again, so one flick is one stroke.
    */
-  interface HandTrack { x: number; y: number; my: number; capMs: number; armed: boolean; trail: { x: number; y: number }[] }
-  const tracks = new Map<string, HandTrack>();
-  // Thresholds are for a hand of REF_HAND px (wrist to middle knuckle on the stage); they scale with the
-  // tracked hand size, so a player standing far back flicks as lightly as one close to the camera.
-  const STRIKE_VY = 1300, REARM_VY = 250, REF_HAND = 120;
+  /** Fingertip trails for drawing, per hand. */
+  const tracks = new Map<string, { trail: { x: number; y: number }[] }>();
+  /** Names what is under a stage point, in the same order strike() resolves it. */
+  const hitTestStage = (x: number, y: number): string | null => {
+    if (Math.hypot(x - MANJIRA.x, y - MANJIRA.y) < MANJIRA.r) return "manjira:ching";
+    const sb = SHEHNAI_BOX;
+    if (x > sb.x && x < sb.x + sb.w && y > sb.y && y < sb.y + sb.h) return "shehnai:bell";
+    const p = main();
+    const l = toLocal(p, x, y);
+    const z = zoneAt(p.art, l.x, l.y);
+    return z ? `${mode}:${z.id}` : null;
+  };
+  const detector = new StrikeDetector(hitTestStage);
   let handsVisible = 0;
   const processHands = (landmarks: { x: number; y: number }[][], labels: string[], capMs: number) => {
-    const seen = new Set<string>();
+    const samples: HandSample[] = [];
     landmarks.forEach((lm, i) => {
       const tip = lm[8];
       if (!tip) return;
-      const key = labels[i] ?? String(i);
-      seen.add(key);
       const { x, y } = toStage(tip.x, tip.y);
       // Speed is read from the index and middle fingertips together, which halves single-landmark jitter.
       const mid = lm[12] ?? tip;
       const my = (y + toStage(mid.x, mid.y).y) / 2;
       const wrist = lm[0], knuckle = lm[9];
       const handPx = wrist && knuckle ? Math.hypot((wrist.x - knuckle.x) * cam.w, (wrist.y - knuckle.y) * cam.h) : REF_HAND;
-      const k = Math.min(1.8, Math.max(0.5, handPx / REF_HAND));
-      const tr = tracks.get(key);
-      if (!tr) { tracks.set(key, { x, y, my, capMs, armed: true, trail: [{ x, y }] }); return; }
-      const dt = (capMs - tr.capMs) / 1000;
-      if (dt > 0.004 && dt < 0.25) {
-        const vy = (my - tr.my) / dt;
-        if (vy < REARM_VY * k) tr.armed = true;
-        if (tr.armed && vy > STRIKE_VY * k) {
-          // Test the current point and the midpoint of the move, so a fast flick cannot jump over a thin rim.
-          const atAudio = ctx.currentTime - Math.max(0, performance.now() - capMs) / 1000;
-          const vel = Math.min(1, 0.45 + (vy / k - STRIKE_VY) / 2600);
-          const before = lastAnyHit;
-          strike(x, y, vel, atAudio);
-          if (lastAnyHit === before) strike((x + tr.x) / 2, (y + tr.y) / 2, vel, atAudio);
-          tr.armed = false;
-        }
-      }
-      tr.x = x; tr.y = y; tr.my = my; tr.capMs = capMs;
-      tr.trail.push({ x, y }); if (tr.trail.length > 14) tr.trail.shift();
+      samples.push({ key: labels[i] || String(i), x, y, my, handPx, capMs });
     });
-    for (const k of [...tracks.keys()]) if (!seen.has(k)) tracks.delete(k);
+    for (const st of detector.update(samples)) {
+      const atAudio = ctx.currentTime - Math.max(0, performance.now() - st.capMs) / 1000;
+      strike(st.x, st.y, st.vel, atAudio);
+    }
+    const seen = new Set(samples.map((h) => h.key));
+    for (const h of samples) {
+      const tr = tracks.get(h.key) ?? { trail: [] };
+      tr.trail.push({ x: h.x, y: h.y }); if (tr.trail.length > 14) tr.trail.shift();
+      tracks.set(h.key, tr);
+    }
+    for (const key of [...tracks.keys()]) if (!seen.has(key)) tracks.delete(key);
     handsVisible = seen.size;
   };
   if (stream && hands) {

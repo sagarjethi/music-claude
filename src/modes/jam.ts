@@ -1,4 +1,5 @@
 import type { AudioEngine } from "../engine/audioEngine";
+import { LOOKAHEAD_S } from "../engine/scheduler";
 import { TALAS, nextSamTime, nextSixteenthTime, nextVibhagTime, posAt, sixteenthDur, type Tala } from "../engine/tala";
 import type { Intent } from "../gestures/intents";
 import { TIRAKITA, bolToStrokes, type Bol } from "../instruments/bols";
@@ -55,7 +56,11 @@ class Timeline<T> {
 /**
  * Jam mode: the player's strikes are quantized to the next sixteenth of the tala grid and played on the
  * instrument zone they hit, over a backing theka that starts on Sam once the player nods or plays four strikes
- * within 4 s. The theka is scheduled one beat at a time from the engine's lookahead scheduler.
+ * within 4 s. The tanpura drone starts when the person appears and keeps playing alone while the backing is off.
+ *
+ * The theka is queued about one beat ahead from the engine's tick. Grid lines within the scheduler's lookahead
+ * are already committed to Web Audio, so every decision that waits for a grid line (intensity, spread, stop,
+ * resume, tihai, starting the backing) targets the first one strictly after now + LOOKAHEAD_S.
  */
 export class JamMode {
   private readonly tala: Tala;
@@ -63,11 +68,16 @@ export class JamMode {
   private readonly level = new Timeline<Level>(1);
   private readonly theka = new Timeline<boolean>(false);
   /** False from the beat after a stop gesture until the Sam after resume. */
-  private readonly active = new Timeline<boolean>(true);
+  private readonly backingActive = new Timeline<boolean>(true);
+  /** False from the beat after a stop gesture until resume. */
+  private readonly droneActive = new Timeline<boolean>(true);
+  /** True once the person has appeared (a presence, nod or strike intent). */
+  private readonly droneStarted = new Timeline<boolean>(false);
+  /** The gesture detector reports no presence at start, only changes, so the person is assumed present. */
   private readonly present = new Timeline<boolean>(true);
   private readonly spread = new Timeline<boolean>(false);
-  /** Spans [from, sam] during which a tihai replaces the theka. */
-  private tihais: { from: number; sam: number }[] = [];
+  /** The pending or last tihai: [from, sam] during which it replaces the theka. */
+  private tihaiSpan: { from: number; sam: number } | null = null;
   /** Set by the stop gesture: strikes are ignored until resume. */
   private stopped = false;
   private disposed = false;
@@ -93,18 +103,20 @@ export class JamMode {
   /** Reacts to one intent. `now` is the AudioContext time; quantizing uses it, not the intent's own timestamp. */
   handle(i: Intent, now: number): void {
     if (this.disposed) return;
+    const committed = now + LOOKAHEAD_S;
     switch (i.type) {
       case "strike":
         this.strike(i, now);
         break;
       case "nod":
+        this.appear(now);
         this.startBacking(now);
         break;
       case "intensity":
-        this.level.set(nextVibhagTime(now, this.engine.startTime, this.template.bpm, this.tala), i.level);
+        this.level.set(nextVibhagTime(committed, this.engine.startTime, this.template.bpm, this.tala), i.level);
         break;
       case "spread": {
-        const sam = this.nextSam(now);
+        const sam = this.nextSam(committed);
         this.spread.set(sam, i.on);
         this.applyLayers(sam);
         break;
@@ -115,24 +127,26 @@ export class JamMode {
       case "stop": {
         if (this.stopped) break;
         this.stopped = true;
-        const beat = this.nextBeat(now);
-        this.active.set(beat, false);
+        const beat = this.nextBeat(committed);
+        this.backingActive.set(beat, false);
+        this.droneActive.set(beat, false);
         this.applyLayers(beat);
         break;
       }
       case "resume": {
         if (!this.stopped) break;
         this.stopped = false;
-        const sam = this.nextSam(now);
-        this.active.set(sam, true);
-        this.applyLayers(sam);
+        this.droneActive.set(now, true);
+        this.backingActive.set(this.nextSam(committed), true);
+        this.applyLayers(now);
         break;
       }
       case "presence":
         if (i.present) {
-          const sam = this.nextSam(now);
+          this.appear(now);
+          const sam = this.nextSam(committed);
           this.present.set(sam, true);
-          this.applyLayers(sam);
+          this.applyLayers(now);
         } else {
           this.present.set(now, false);
           this.applyLayers(now);
@@ -153,6 +167,7 @@ export class JamMode {
 
   private strike(i: Extract<Intent, { type: "strike" }>, now: number): void {
     if (this.stopped) return;
+    this.appear(now);
     const hit = hitTest(toStage(i.at, this.view), this.layoutRef(), this.template);
     if (!hit) return;
     // A closed hand on the dayan rim is a damped slap.
@@ -165,10 +180,17 @@ export class JamMode {
     if (this.recentStrikes.length >= STRIKES_TO_START) this.startBacking(now);
   }
 
+  /** The person is evidently here: the drone starts now if it has not yet. */
+  private appear(now: number): void {
+    if (this.droneStarted.valueAt(now)) return;
+    this.droneStarted.set(now, true);
+    this.applyLayers(now);
+  }
+
   private startBacking(now: number): void {
     if (this.started) return;
     this.started = true;
-    const sam = this.nextSam(now);
+    const sam = this.nextSam(now + LOOKAHEAD_S);
     this.theka.set(sam, true);
     this.applyLayers(sam);
     this.nextBeatIndex = Math.round((sam - this.engine.startTime) / this.beatDur);
@@ -192,39 +214,45 @@ export class JamMode {
     this.nextBeatIndex = n;
   }
 
+  /** Whether backing strokes (theka or tihai) may sound at `t`. */
+  private backingAudible(t: number): boolean {
+    return this.backingActive.valueAt(t) && this.present.valueAt(t);
+  }
+
   private thekaPlays(t: number): boolean {
-    const inTihai = this.tihais.some((w) => t > w.from - this.beatDur + EPS && t <= w.sam + EPS);
-    return this.theka.valueAt(t) && this.active.valueAt(t) && this.present.valueAt(t) && !inTihai;
+    const w = this.tihaiSpan;
+    const inTihai = w !== null && t > w.from - this.beatDur + EPS && t <= w.sam + EPS;
+    return this.theka.valueAt(t) && this.backingAudible(t) && !inTihai;
   }
 
   /**
    * Sets each layer for the state from `at`, then again at every change already planned after it, because
-   * setting a layer cancels its later automation. The drone runs once the backing has started, unless stopped.
+   * setting a layer cancels its later automation. The drone runs once the person has appeared, unless stopped.
    */
   private applyLayers(at: number): void {
-    const later = [this.active, this.present, this.spread].flatMap((tl) => tl.changesAfter(at));
+    const timelines = [this.backingActive, this.droneActive, this.droneStarted, this.present, this.spread];
+    const later = timelines.flatMap((tl) => tl.changesAfter(at));
     for (const t of [at, ...new Set(later)].sort((a, b) => a - b)) {
-      const active = this.active.valueAt(t);
-      const present = this.present.valueAt(t);
-      this.engine.setLayer("rhythm", active && present, t);
-      this.engine.setLayer("melody", active && present && this.spread.valueAt(t), t);
-      this.engine.setLayer("drone", active && this.started, t);
+      const backing = this.backingAudible(t);
+      this.engine.setLayer("rhythm", backing, t);
+      this.engine.setLayer("melody", backing && this.spread.valueAt(t), t);
+      this.engine.setLayer("drone", this.droneActive.valueAt(t) && this.droneStarted.valueAt(t), t);
     }
   }
 
   private tihai(now: number): void {
-    if (this.stopped) return;
-    const next = this.nextSam(now);
+    if (this.stopped || (this.tihaiSpan !== null && this.tihaiSpan.sam > now)) return;
+    const next = this.nextSam(now + LOOKAHEAD_S);
     const sam = (next - now) / this.beatDur < TIHAI_MIN_BEATS ? this.nextSam(next) : next;
     const d = sixteenthDur(this.template.bpm);
     const from = sam - (TIHAI.length - 1) * d;
-    this.tihais = [...this.tihais.filter((w) => w.sam > now), { from, sam }];
+    this.tihaiSpan = { from, sam };
     const voice = this.template.layers.rhythm;
     TIHAI.forEach((bol, k) => {
       if (bol === "-") return;
       const generation = this.generation;
       this.engine.schedule(from + k * d, (time) => {
-        if (generation !== this.generation || !this.active.valueAt(time)) return;
+        if (generation !== this.generation || !this.backingAudible(time)) return;
         const velocity = k === TIHAI.length - 1 ? 1 : SAM_VELOCITY;
         for (const stroke of bolToStrokes(bol)) this.engine.playStroke(voice, stroke, time, velocity, { source: "backing", bol });
       });

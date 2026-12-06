@@ -4,7 +4,7 @@ import type { Voice } from "../instruments/voice";
 import type { Template } from "../templates";
 import { Mixer, type Layer } from "./mixer";
 import { NoteBus, type NoteEvent } from "./noteEvents";
-import { Scheduler, TICK_INTERVAL_MS } from "./scheduler";
+import { LOOKAHEAD_S, Scheduler, TICK_INTERVAL_MS } from "./scheduler";
 import { TALAS, posAt } from "./tala";
 
 const LAYERS: readonly Layer[] = ["rhythm", "drone", "melody", "player"];
@@ -19,14 +19,6 @@ export interface AudioEngineDeps {
   drone?: TanpuraVoice;
   /** False to run no timer, so the caller drives `tick()` (fake clocks, offline rendering). Default true. */
   timer?: boolean;
-}
-
-const logged = new Set<string>();
-/** Logs the first error per key only, so a broken voice does not flood the console every beat. */
-function logOnce(key: string, err: unknown): void {
-  if (logged.has(key)) return;
-  logged.add(key);
-  console.error(`[audio] ${key}`, err);
 }
 
 /** Voices for a template's voice ids. Melody voices do not exist yet (Tasks 12-13), so melody layers are silent. */
@@ -53,7 +45,11 @@ export class AudioEngine {
   private readonly template: Template;
   private readonly voices: Record<string, Voice>;
   private readonly drone: TanpuraVoice;
+  /** Whether a drone source is playing (or started for a time already handed to Web Audio). */
   private droneOn = false;
+  /** Planned drone transitions, in time order, not yet handed to the voice. */
+  private dronePlan: { at: number; on: boolean }[] = [];
+  private readonly logged = new Set<string>();
   private readonly scheduler: Scheduler;
   private readonly pumps = new Set<(now: number) => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -79,10 +75,18 @@ export class AudioEngine {
       try {
         fn(now);
       } catch (err) {
-        logOnce("tick function failed", err);
+        this.logOnce("tick function failed", err);
       }
     }
+    this.applyDroneDue(now);
     this.scheduler.tick();
+  }
+
+  /** Logs the first error per key only, so a broken voice does not flood the console every beat. */
+  private logOnce(key: string, err: unknown): void {
+    if (this.logged.has(key)) return;
+    this.logged.add(key);
+    console.error(`[audio] ${key}`, err);
   }
 
   /**
@@ -105,7 +109,7 @@ export class AudioEngine {
       try {
         fn(t);
       } catch (err) {
-        logOnce("scheduled callback failed", err);
+        this.logOnce("scheduled callback failed", err);
       }
     });
   }
@@ -119,13 +123,13 @@ export class AudioEngine {
     const voice = this.voices[voiceId];
     const source = meta.source ?? "player";
     if (!voice) {
-      logOnce(`no voice "${voiceId}"`, new Error(`no voice for ${instrument}`));
+      this.logOnce(`no voice "${voiceId}"`, new Error(`no voice for ${instrument}`));
       return;
     }
     try {
       voice.play(this.ctx, this.mixer.bus(source === "backing" ? "rhythm" : "player"), time, stroke, vel);
     } catch (err) {
-      logOnce(`voice "${voiceId}" failed`, err);
+      this.logOnce(`voice "${voiceId}" failed`, err);
       return;
     }
     this.notes.emitAt({
@@ -139,20 +143,35 @@ export class AudioEngine {
     });
   }
 
-  /** Fades a mixer layer in or out from `at`. Turning the drone on starts the tanpura; turning it off stops it. */
+  /**
+   * Fades a mixer layer in or out from `at`, replacing any automation planned for that layer at or after `at`.
+   * For the drone this also plans the tanpura's start or stop at `at`; planned transitions are handed to the
+   * voice only once they fall within the lookahead, so a later change can still replace them, and a source is
+   * never started while another plays.
+   */
   setLayer(layer: string, on: boolean, at: number): void {
     if (!(LAYERS as readonly string[]).includes(layer)) throw new RangeError(`unknown layer: ${layer}`);
     const bus = this.mixer.bus(layer as Layer);
     const t = Math.max(at, this.ctx.currentTime);
     bus.gain.cancelScheduledValues(t);
     bus.gain.setTargetAtTime(on ? 1 : 0, t, LAYER_FADE_TC);
-    if (layer !== "drone" || on === this.droneOn) return;
-    this.droneOn = on;
-    try {
-      if (on) this.drone.start(this.ctx, bus, t);
-      else this.drone.stop(t);
-    } catch (err) {
-      logOnce("drone failed", err);
+    if (layer !== "drone") return;
+    this.dronePlan = [...this.dronePlan.filter((p) => p.at < t), { at: t, on }];
+    this.applyDroneDue(this.ctx.currentTime);
+  }
+
+  /** Hands the planned drone transitions due within the lookahead to the voice, skipping ones that change nothing. */
+  private applyDroneDue(now: number): void {
+    while (this.dronePlan.length > 0 && (this.dronePlan[0]?.at ?? Infinity) < now + LOOKAHEAD_S) {
+      const { at, on } = this.dronePlan.shift()!;
+      if (on === this.droneOn) continue;
+      this.droneOn = on;
+      try {
+        if (on) this.drone.start(this.ctx, this.mixer.bus("drone"), Math.max(at, now));
+        else this.drone.stop(Math.max(at, now));
+      } catch (err) {
+        this.logOnce("drone failed", err);
+      }
     }
   }
 
@@ -162,6 +181,7 @@ export class AudioEngine {
     this.pumps.clear();
     if (this.droneOn) this.drone.stop(this.ctx.currentTime);
     this.droneOn = false;
+    this.dronePlan = [];
     this.notes.clear();
   }
 }

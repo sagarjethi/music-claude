@@ -35,7 +35,10 @@ interface Fade {
   at: number;
 }
 
-/** A Mixer stand-in whose buses remember their layer and record gain automation. */
+/**
+ * A Mixer stand-in whose buses remember their layer and keep their gain automation like an AudioParam:
+ * cancelScheduledValues(t) drops the events at or after t, so `fades` is the automation in effect.
+ */
 function fakeMixer(fades: Fade[]): Mixer {
   const buses = new Map<Layer, object>();
   return {
@@ -44,7 +47,12 @@ function fakeMixer(fades: Fade[]): Mixer {
       if (!b) {
         const gain = {
           value: 1,
-          cancelScheduledValues() {},
+          cancelScheduledValues(t: number) {
+            for (let i = fades.length - 1; i >= 0; i--) {
+              const f = fades[i]!;
+              if (f.layer === layer && f.at >= t) fades.splice(i, 1);
+            }
+          },
           setValueAtTime() {},
           setTargetAtTime: (g: number, at: number) => fades.push({ layer, gain: g, at }),
         };
@@ -55,11 +63,21 @@ function fakeMixer(fades: Fade[]): Mixer {
   } as unknown as Mixer;
 }
 
+/** The gain a layer is headed for at time t (buses start at 1). */
+function gainAt(fades: Fade[], layer: Layer, t: number): number {
+  let g = 1;
+  for (const f of [...fades].sort((a, b) => a.at - b.at)) if (f.layer === layer && f.at <= t + 1e-9) g = f.gain;
+  return g;
+}
+
 interface Rig {
   engine: AudioEngine;
   jam: JamMode;
   played: Played[];
   fades: Fade[];
+  /** Drone sources started and stopped, in call order. */
+  drone: [string, number][];
+  gain(layer: Layer, t: number): number;
   /** Moves the fake audio clock forward in 25 ms scheduler ticks. */
   advance(to: number): void;
   /** Moves the clock straight to `to` with a single tick, as when a hidden tab's timers are throttled. */
@@ -81,10 +99,14 @@ function rig(template: Template = TEMPLATE): Rig {
   const clock = { currentTime: 0 };
   const played: Played[] = [];
   const fades: Fade[] = [];
+  const drone: [string, number][] = [];
   const engine = new AudioEngine(clock as unknown as AudioContext, template, {
     mixer: fakeMixer(fades),
     voices: { tabla: recordingVoice(played) },
-    drone: { start() {}, stop() {} },
+    drone: {
+      start: (_ctx, _out, t) => drone.push(["start", t]),
+      stop: (t) => drone.push(["stop", t]),
+    },
     timer: false,
   });
   engines.push(engine);
@@ -94,6 +116,8 @@ function rig(template: Template = TEMPLATE): Rig {
     jam,
     played,
     fades,
+    drone,
+    gain: (layer, t) => gainAt(fades, layer, t),
     now: () => clock.currentTime,
     advance(to) {
       while (clock.currentTime < to) {
@@ -287,43 +311,195 @@ test("stop silences the backing at the next beat and strikes play nothing until 
     [32, "na"],
     [32, "ge"],
   ]);
-  expect(r.fades.filter((f) => f.layer === "rhythm" && f.at > 16)).toEqual([
-    { layer: "rhythm", gain: 0, at: 19 },
-    { layer: "rhythm", gain: 1, at: 32 },
-  ]);
+  expect([18.9, 19, 31.9, 32].map((t) => r.gain("rhythm", t))).toEqual([1, 0, 0, 1]);
 });
 
 test("spread on brings the melody layer in at the next Sam", () => {
   const r = rig();
   r.jam.handle({ type: "nod", t: 0 }, 1);
   r.jam.handle({ type: "spread", on: true, t: 0 }, 20);
-  expect(r.fades.filter((f) => f.layer === "melody")).toContainEqual({ layer: "melody", gain: 1, at: 32 });
+  expect([31.9, 32].map((t) => r.gain("melody", t))).toEqual([0, 1]);
 });
 
-test("losing the player fades everything but the drone", () => {
+test("losing the player fades to the drone alone, and the backing returns at Sam", () => {
   const r = rig();
   r.jam.handle({ type: "nod", t: 0 }, 1);
   r.advance(20);
-  const before = r.fades.length;
   r.jam.handle({ type: "presence", present: false, t: 0 }, 20);
   r.advance(24);
-  expect(r.fades.slice(before)).toEqual([
-    { layer: "rhythm", gain: 0, at: 20 },
-    { layer: "melody", gain: 0, at: 20 },
-    { layer: "drone", gain: 1, at: 20 },
-  ]);
+  expect(r.gain("rhythm", 20)).toBe(0);
+  expect(r.gain("melody", 20)).toBe(0);
+  expect(r.gain("drone", 24)).toBe(1);
+  expect(r.drone).toEqual([["start", 1]]);
   expect(backing(r, 20.5, 24)).toEqual([]);
+  r.jam.handle({ type: "presence", present: true, t: 0 }, 24);
+  r.advance(33);
+  expect(backing(r, 24, 32.5)).toEqual([
+    [32, "na"],
+    [32, "ge"],
+  ]);
+  expect(r.gain("rhythm", 32)).toBe(1);
 });
 
-test("a change applied sooner does not cancel a stop already planned for the next beat", () => {
+test("the drone starts when the person appears, before any nod or strike", () => {
+  const r = rig();
+  r.advance(2);
+  r.jam.handle({ type: "presence", present: true, t: 0 }, 2);
+  expect(r.drone).toEqual([["start", 2]]);
+  expect(r.gain("drone", 2)).toBe(1);
+  r.advance(20);
+  expect(backing(r)).toEqual([]);
+});
+
+test("stop mutes everything at the first uncommitted beat and resume brings the drone straight back", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(18.3);
+  r.jam.handle({ type: "stop", t: 0 }, 18.3);
+  r.advance(20);
+  expect(r.drone).toEqual([
+    ["start", 1],
+    ["stop", 19],
+  ]);
+  expect(["rhythm", "melody", "drone"].map((l) => r.gain(l as Layer, 19))).toEqual([0, 0, 0]);
+  r.advance(20.1);
+  r.jam.handle({ type: "resume", t: 0 }, 20.1);
+  expect(r.drone.at(-1)).toEqual(["start", 20.1]);
+  expect(r.gain("drone", 20.1)).toBe(1);
+  expect(r.gain("rhythm", 31.9)).toBe(0);
+});
+
+test("a change applied sooner does not cancel a stop already planned, and drone sources never overlap", () => {
   const r = rig();
   r.jam.handle({ type: "nod", t: 0 }, 1);
   r.advance(18.3);
   r.jam.handle({ type: "stop", t: 0 }, 18.3);
   r.jam.handle({ type: "presence", present: false, t: 0 }, 18.6);
-  const last = (layer: Layer) => r.fades.filter((f) => f.layer === layer).at(-1);
-  expect(last("drone")).toEqual({ layer: "drone", gain: 0, at: 19 });
-  expect(last("rhythm")).toEqual({ layer: "rhythm", gain: 0, at: 19 });
+  r.advance(25);
+  expect(r.drone).toEqual([
+    ["start", 1],
+    ["stop", 19],
+  ]);
+  expect(r.gain("drone", 19)).toBe(0);
+  expect(r.gain("rhythm", 18.6)).toBe(0);
+});
+
+// Decisions taken just inside the scheduler's lookahead: the grid line 0.05 s away is already committed, so the
+// decision lands cleanly on the following one.
+
+test("an intensity change 0.05 s before a vibhag boundary applies at the next vibhag", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(19.95);
+  r.jam.handle({ type: "intensity", level: 0, t: 0 }, 19.95);
+  r.advance(29);
+  // The vibhag at 20 s plays the whole theka (Dha Dhin Dhin Dha); sparse starts at 24 s.
+  expect(backing(r, 20, 29)).toEqual([
+    [20, "na"],
+    [20, "ge"],
+    [21, "tin"],
+    [21, "ge"],
+    [22, "tin"],
+    [22, "ge"],
+    [23, "na"],
+    [23, "ge"],
+    [24, "na"],
+    [24, "ge"],
+    // Sparse last vibhag: Ta.
+    [28, "na"],
+  ]);
+});
+
+test("a resume 0.05 s before Sam waits for the following Sam and keeps it accented", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(18.3);
+  r.jam.handle({ type: "stop", t: 0 }, 18.3);
+  r.advance(31.95);
+  r.jam.handle({ type: "resume", t: 0 }, 31.95);
+  r.advance(48.5);
+  expect(backing(r, 19, 48)).toEqual([]);
+  expect(r.gain("rhythm", 47.9)).toBe(0);
+  expect(r.gain("rhythm", 48)).toBe(1);
+  const sam = r.played.filter((p) => p.bus === "rhythm" && p.time === 48);
+  expect(sam.map((p) => [p.stroke, p.velocity])).toEqual([
+    ["na", 0.85],
+    ["ge", 0.85],
+  ]);
+});
+
+test("a stop 0.05 s before a beat lets that beat play and mutes at the one after", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(18.95);
+  r.jam.handle({ type: "stop", t: 0 }, 18.95);
+  r.advance(22);
+  expect(backing(r, 18.5, 22)).toEqual([
+    [19, "na"],
+    [19, "ge"],
+  ]);
+  expect(r.gain("rhythm", 19.99)).toBe(1);
+  expect(r.gain("rhythm", 20)).toBe(0);
+});
+
+test("a spread 0.05 s before Sam brings the melody in at the following Sam", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(31.95);
+  r.jam.handle({ type: "spread", on: true, t: 0 }, 31.95);
+  expect([47.9, 48].map((t) => r.gain("melody", t))).toEqual([0, 1]);
+});
+
+test("a tihai asked for 2.05 beats before Sam still lands on that Sam", () => {
+  const r = rig();
+  // From 13.95 s the next Sam (16 s) is 2.05 beats away, so the tihai still targets 16 s.
+  r.jam.handle({ type: "tihai", t: 0 }, 13.95);
+  r.advance(20);
+  expect(backing(r)).toEqual(tihaiEndingAt(16));
+});
+
+test("a second tihai while one is pending is ignored, so each Dha plays once", () => {
+  const r = rig();
+  r.jam.handle({ type: "tihai", t: 0 }, 3);
+  r.jam.handle({ type: "tihai", t: 0 }, 3.2);
+  r.jam.handle({ type: "tihai", t: 0 }, 15);
+  r.advance(36);
+  expect(backing(r)).toEqual(tihaiEndingAt(16));
+  // Once its Sam has passed, a new tihai is accepted.
+  r.jam.handle({ type: "tihai", t: 0 }, 36);
+  r.advance(50);
+  expect(backing(r, 36)).toEqual(tihaiEndingAt(48));
+});
+
+test("no tihai strokes or backing notes sound while the person is away", () => {
+  const r = rig();
+  const notes: NoteEvent[] = [];
+  r.engine.notes.on((e) => notes.push(e));
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.jam.handle({ type: "tihai", t: 0 }, 3);
+  r.jam.handle({ type: "presence", present: false, t: 0 }, 3.5);
+  r.advance(20);
+  r.engine.notes.flush(20);
+  expect(backing(r)).toEqual([]);
+  expect(notes.filter((n) => n.source === "backing")).toEqual([]);
+});
+
+test("JamMode.stop ends queued beats and tihais and fades every layer", () => {
+  const r = rig();
+  r.jam.handle({ type: "nod", t: 0 }, 1);
+  r.advance(29);
+  r.jam.handle({ type: "tihai", t: 0 }, 29);
+  r.advance(29.05);
+  r.jam.stop();
+  r.advance(50);
+  expect(backing(r, 29.2)).toEqual([]);
+  expect(["rhythm", "melody", "drone"].map((l) => r.gain(l as Layer, 29.05))).toEqual([0, 0, 0]);
+  expect(r.drone).toEqual([
+    ["start", 1],
+    ["stop", 29.05],
+  ]);
+  r.jam.handle(strike(), 30);
+  expect(r.played.filter((p) => p.bus === "player")).toEqual([]);
 });
 
 test("after timers stall the theka carries on along the grid without burst-playing the missed beats", () => {

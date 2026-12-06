@@ -40,3 +40,7 @@ Task 3 review: Needs fixes. Ruling: Tirakita is a phrase, not a simultaneous bol
 Fix round 1 dispatched to Task 3 implementer: Tirakita, clipper trim, noise comment, Object.hasOwn, compressor param test.
 Task 3: complete (commits 92e9a85..95164eb, review clean after fix round 1; parked: sample voices not scaled by HEADROOM - level-match when samples land)
 Visual design: complete (commit e9f583e). Zone ids: zone-dayan-rim/center/syahi, zone-baya-open/syahi, zone-dhol-bass/treble.
+Task 4: dispatched (base 0ea5506, opus)
+Task 4 review: Needs fixes (replay stop in callback; swallowed detect failures). Fix round 1 dispatched incl. minors. Carry: wire ?replay=<fixture> in Task 10 app shell.
+Task 4: complete (commits cf52ba1, 3cb8d9b, 26e5d86; review clean after fix round 1 + backoff; open: real-camera check of handedness/open/pinch thresholds; wire ?replay in Task 10)
+Note: demo session added a public gallery with Vercel Blob upload (d2d5b21) - conflicts with spec no-upload constraint; raised with Sagar, pending decision.

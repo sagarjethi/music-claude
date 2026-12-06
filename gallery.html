@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AirTaal Gallery - reels played in the air</title>
+    <meta name="description" content="Every AirTaal reel, played on Indian instruments in the air with a webcam." />
+    <meta property="og:title" content="AirTaal Gallery" />
+    <meta property="og:description" content="Reels played on tabla, dhol and shehnai in the air." />
+    <meta property="og:type" content="website" />
+    <meta name="theme-color" content="#0B0618" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <h1>AirTaal Gallery</h1>
+        <p class="tagline">Reels played on Indian instruments, in the air.</p>
+      </div>
+      <a class="play" href="/">Play now</a>
+    </header>
+    <main>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <section id="grid" class="grid" aria-label="Recordings"></section>
+    </main>
+    <script type="module" src="/src/gallery/gallery.ts"></script>
+  </body>
+</html>

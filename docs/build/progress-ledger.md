@@ -71,3 +71,12 @@ Task 7: minor (deferred): GestureEngine should start absent so first present fra
 Task 7: fix round 2/5 (3 addressed, 0 open; commits 72d9f82..bfea1db)
 Task 7: complete (commits b5f3a76..bfea1db, review clean).
 Task 7: minor (deferred): fade-out cancels only from t, a fade-in planned 0.1 s earlier for the same line survives (inaudible today) - cancel from max(at - FADE_IN_LEAD_S, now).
+Task 8: dispatched (base 0946c8c, fable). Ruling: art copied to public/stage-art/ (public/art/ belongs to the demo session).
+Task 8 review: Needs fixes. Rulings: Stage owns StageView (setView), toStage single mapping; perf budgets binding (<=60 draw calls, <=3 full-screen transparent layers); rung 4 renders low-res target upscaled into 1080x1920; dev fixture removed from public; pop centre x <= 880 (spec updated); Task 11 conjunct words via canvas-shaped textures. Fix round 1 dispatched.
+Task 8: fix round 1/5 (findings 1-3 addressed; open: draw calls 61-71 under two-hand play, pop min x, border seam, backdrop orphan on failed load, cached rejected fetch; commits 9f4a17b..b9c0974). Fix round 2 dispatched.
+Task 8: open risk: 30 fps unverified on a real 2020 integrated GPU with tracking and recording running; needs a real-hardware check.
+Ruling: bol pop clears in 120 ms when the next stroke lands on the same drum (accepted; readable under fast play). Task 8 fix round 2 (9fe7b8c) in re-review.
+Task 8: fix round 2/5 (6 addressed, 0 open; commits b9c0974..9fe7b8c)
+Task 8: complete (commits 9f4a17b..9fe7b8c, review clean).
+Task 8: minor (deferred): atlas label offset for तूं/Tun overlaps.
+Shell contract (Task 10): stage.setView(camera aspect); computeLayout(frame, template, prev, stage.view); hitTest(toStage(wrist, stage.view), ...); emit initial presence.

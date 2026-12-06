@@ -53,6 +53,8 @@ interface Pop { x: number; y: number; t0: number; text: string; sub: string; col
 interface Petal { x: number; y: number; vx: number; vy: number; rot: number; vr: number; life: number; size: number; color: string }
 
 const MANJIRA = { x: 930, y: 905, r: 120 };
+/** Dhol chaal over 8 sixteenths (two beats): [offset, head, velocity]. */
+const DHOL_CHAAL: [number, "bass" | "treble", number][] = [[0, "bass", 0.8], [2, "treble", 0.5], [3, "treble", 0.42], [4, "treble", 0.55], [6, "bass", 0.7], [7, "treble", 0.45]];
 
 type MelodyInst = "shehnai" | "sitar" | "piano";
 const MELODY_DEVA: Record<MelodyInst, string> = { shehnai: "शहनाई", sitar: "सितार", piano: "पियानो" };
@@ -153,6 +155,15 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   await ctx.resume();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) void ctx.resume(); });
   const mixer = new Mixer(ctx);
+  // Dev-only probe for end-to-end checks: output level, hands seen, strikes and drum hits.
+  const debug = { hands: 0, strikes: 0, drumHits: 0, peak: 0, frames: 0, videoW: 0 };
+  if (import.meta.env.DEV) {
+    const probe = new AnalyserNode(ctx, { fftSize: 2048 });
+    mixer.master.connect(probe);
+    const buf = new Float32Array(probe.fftSize);
+    setInterval(() => { probe.getFloatTimeDomainData(buf); let p = 0; for (const v of buf) p = Math.max(p, Math.abs(v)); debug.peak = Math.max(debug.peak * 0.9, p); }, 20);
+    (window as unknown as { __airtaal: unknown }).__airtaal = { ctx, debug, get state() { return ctx.state; } };
+  }
   const tablaSynth = createTablaVoice(KEY);
   // Real recordings where we have them (public/samples, see LICENSES.md); synthesis covers the rest.
   const bank = await loadSamples(ctx, {
@@ -213,7 +224,18 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     });
     setTimeout(() => (samFlash = performance.now()), Math.max(0, (samAt - ctx.currentTime) * 1000));
   };
+  /** Backing strokes light their drum zone at the moment they sound, so the stage moves with the music. */
+  const STROKE_ZONE: Record<string, string> = {
+    ge: "zone-baya-open", ke: "zone-baya-syahi", na: "zone-dayan-rim", tin: "zone-dayan-center", tun: "zone-dayan-syahi", te: "zone-dayan-syahi",
+    bass: "zone-dhol-bass", treble: "zone-dhol-treble",
+  };
+  const softHits: { zone: string; t: number; v: number; shown: boolean }[] = [];
+  const showLater = (stroke: string, t: number, v: number) => {
+    const zone = STROKE_ZONE[stroke];
+    if (zone && softHits.length < 64) softHits.push({ zone, t, v, shown: false });
+  };
   const playTabla = (stroke: string, t: number, v: number, source: Source) => {
+    if (source === "backing") showLater(stroke, t, v);
     const out = mixer.bus(source === "player" ? "player" : "rhythm");
     const isBaya = BAYA_STROKES.has(stroke);
     const dest = isBaya ? bayaBus[source] : out;
@@ -224,10 +246,12 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     }
   };
   const dhol = (head: "bass" | "treble", t: number, v: number, source: Source) => {
+    if (source === "backing") showLater(head, t, v);
     const out = mixer.bus(source === "player" ? "player" : "rhythm");
     if (!player.play(out, `dhol:${head}`, t, velocityGain(v), { group: `dhol-${head}`, source })) playDhol(ctx, out, t, head, v);
   };
   const manjira = (t: number, v: number) => {
+    lastManjira = Math.max(lastManjira, t);
     if (!player.play(mixer.bus("player"), "manjira:ching", t, velocityGain(v) * 0.8, { group: "manjira" })) playManjira(ctx, mixer.bus("player"), t, v);
   };
 
@@ -461,13 +485,24 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
         }
       }
       thekaScheduledTo = to;
+    } else if (theka && mode === "dhol") {
+      // Bhangra-style dhol chaal on the sixteenth grid: dagga (bass) on the pulse, tilli (treble) filling in.
+      const from = Math.max(thekaScheduledTo, absPosAt(ctx.currentTime));
+      const to = absPosAt(horizon);
+      for (let unit = Math.floor(from / 8); unit <= Math.floor(to / 8); unit++) {
+        for (const [off, head, vel] of DHOL_CHAAL) {
+          const abs = unit * 8 + off;
+          if (abs < from || abs >= to) continue;
+          dhol(head, start + abs * sixteenthDur(bpm), abs % CYCLE16 === 0 ? 0.95 : vel, "backing");
+        }
+      }
+      thekaScheduledTo = to;
     } else thekaScheduledTo = -Infinity;
     if (answering) for (const r of accompanist.tick(ctx.currentTime, nextSixteenthTime(ctx.currentTime, start, bpm), nextSamTime(ctx.currentTime, start, bpm, TALA))) react(r);
     while (nextBeat < horizon) {
       const t = nextBeat;
       const { beat, cycle } = posAt(t, start, bpm, TALA);
       if (beat === 0) { looper.onCycleStart(cycle); refreshLoopBtn(); }
-      if (theka && mode === "dhol") dhol(beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", t, beat === 0 ? 0.8 : 0.5, "backing");
       if ((beat === 0 || beat === 8) && melody) { playPhrase(melody, t, beatLen(), "backing"); lastShehnai = t; }
       if (beat === 0 && cycle !== lastSamCycle) { lastSamCycle = cycle; setTimeout(() => (samFlash = performance.now()), Math.max(0, (t - ctx.currentTime) * 1000)); }
       nextBeat += beatLen();
@@ -585,6 +620,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     if (!z) return;
     if (now - (flash.get(z.id) ?? -9) < 0.11) return;
     flash.set(z.id, now);
+    debug.drumHits++;
     // In play-along the stroke sounds at once so timing feels exact; in free jam it snaps to the beat.
     const snapped = when();
     const t = chart ? now : snapped;
@@ -658,7 +694,9 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       const handPx = wrist && knuckle ? Math.hypot((wrist.x - knuckle.x) * cam.w, (wrist.y - knuckle.y) * cam.h) : REF_HAND;
       samples.push({ key: labels[i] || String(i), x, y, my, handPx, capMs });
     });
+    debug.hands = samples.length;
     for (const st of detector.update(samples)) {
+      debug.strikes++;
       const atAudio = ctx.currentTime - Math.max(0, performance.now() - st.capMs) / 1000;
       strike(st.x, st.y, st.vel, atAudio);
     }
@@ -675,6 +713,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const handsTask = hands;
     let lastMediaTime = -1;
     const onFrame = (capMs: number) => {
+      debug.frames++; debug.videoW = video.videoWidth;
       const ts = performance.now();
       const res = handsTask.detectForVideo(video, ts);
       processHands(res.landmarks, res.handedness.map((h) => h[0]?.categoryName ?? ""), capMs);
@@ -780,12 +819,12 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     }
 
     // 6. Shehnai, glowing while it sings.
-    const shK = Math.max(0, 1 - (ctx.currentTime - lastShehnai) / (beatLen() * 4.5));
+    const shK = ctx.currentTime < lastShehnai ? 0 : Math.max(0, 1 - (ctx.currentTime - lastShehnai) / (beatLen() * 4.5));
     g.save(); g.shadowColor = GOLD; g.shadowBlur = 8 + shK * 50;
     drawPlaced(SHEHNAI, shK * 0.04); g.restore();
 
     // 7. Manjira (drawn in code): two brass cymbals on a cord, swinging on each strike.
-    const mK = Math.max(0, 1 - (ctx.currentTime - lastManjira) / 0.6);
+    const mK = ctx.currentTime < lastManjira ? 0 : Math.max(0, 1 - (ctx.currentTime - lastManjira) / 0.6);
     g.save(); g.translate(MANJIRA.x, MANJIRA.y - 140);
     g.strokeStyle = "#D81B72"; g.lineWidth = 5;
     g.beginPath(); g.moveTo(-50, 80); g.quadraticCurveTo(0, -10, 50, 80); g.stroke();
@@ -815,6 +854,22 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       if (k <= 0) continue;
       g.fillStyle = hexA(ZONE_SOUND[z.id]?.color ?? GOLD, 0.55 * k);
       g.fill(z.path, z.rule);
+    }
+    // Backing strokes: a softer glow and a single ring, timed to the audio clock.
+    for (let i = softHits.length - 1; i >= 0; i--) {
+      const sh = softHits[i]!;
+      const age = ctx.currentTime - sh.t;
+      if (age > 0.3) { softHits.splice(i, 1); continue; }
+      if (age < 0) continue;
+      const zone = p.art.zones.find((z) => z.id === sh.zone);
+      if (!zone) continue;
+      g.fillStyle = hexA(ZONE_SOUND[sh.zone]?.color ?? GOLD, 0.3 * sh.v * (1 - age / 0.3));
+      g.fill(zone.path, zone.rule);
+      if (!sh.shown) {
+        sh.shown = true;
+        const at = ZONE_LABEL_AT[sh.zone];
+        if (at) ripples.push({ p, zone: sh.zone, lx: at[0], ly: at[1], t0: performance.now(), color: ZONE_SOUND[sh.zone]?.color ?? GOLD });
+      }
     }
     for (let i = ripples.length - 1; i >= 0; i--) {
       const r = ripples[i]!;
@@ -946,7 +1001,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     // 13. Title, hint and watermark.
     g.textAlign = "left"; g.fillStyle = GOLD; g.font = "700 44px Georgia, serif"; g.fillText("AirTaal", 48, 100);
     g.fillStyle = hexA(CREAM, 0.8); g.font = "600 20px system-ui"; g.fillText("music-orchestra-team.vercel.app", 50, 130);
-    if (!chart && handsVisible === 0 && performance.now() - lastAnyHit > 6000) {
+    if (!chart && !theka && !melody && looper.state === "off" && handsVisible === 0 && performance.now() - lastAnyHit > 6000) {
       g.textAlign = "center"; g.fillStyle = hexA(CREAM, 0.9); g.font = "600 32px system-ui";
       g.lineWidth = 6; g.strokeStyle = "rgba(20,11,46,.7)";
       const hint = stream ? "Raise your hands, then flick a finger down onto a drum" : "Tap the drums, the manjira or the shehnai";

@@ -18,20 +18,30 @@ export interface GestureConfig {
 
   /**
    * Minimum filtered downward wrist speed (screen heights/s) that arms a strike. 1.4 rather than the original 1.6:
-   * at 15-20 fps the samples can miss the peak (a 0.15-in-100 ms strike reads 1.5/s at 20 fps), and the raw-travel
-   * check plus confirmation now reject outliers (glitch tests fail only from 1.2). Controller ruling.
+   * at 15-20 fps the samples can miss the peak (a 0.15-in-100 ms strike reads 1.5/s at 20 fps), and the
+   * median-anchored travel check and the confirmation reject outliers instead. Controller ruling.
    */
   strikeMinSpeed: number;
-  /** Net downward travel of the RAW wrist (screen heights) from motion start to the strike's end frame. */
-  strikeMinTravel: number;
   /**
-   * A candidate strike is confirmed on the next frame that has the wrist: it is dropped if the raw wrist has come
-   * back up by more than strikeMaxReturnRatio of its travel (a one-frame outlier snapping back). If the wrist stays
-   * missing (motion blur at the end of a fast strike), the candidate is emitted once this long has passed. The
-   * strike keeps its original end position and time, so timing is not delayed by the wait.
+   * Downward travel (screen heights) from where the descent began (the highest 5-sample median of raw y within
+   * strikeStartWindowMs before arming) to the raw wrist on the end frame. 0.08 rather than 0.06:
+   * +/-0.03 tracking jitter alone spans 0.06, and every genuine strike tested travels 0.15 or more. The short window
+   * keeps a slow lowering's own drift out of the travel.
    */
+  strikeMinTravel: number;
+  strikeStartWindowMs: number;
+  /** Travel excludes the downward drift the 5-sample median already had over this long before the descent began. */
+  strikeDriftWindowMs: number;
+  /**
+   * A descent where one raw frame-to-frame jump carries at least strikeJumpRatio of it is confirmed on the next frame
+   * with a wrist, and dropped if the raw wrist is back within strikeSnapBackTolerance of where it began.
+   */
+  strikeJumpRatio: number;
+  strikeSnapBackTolerance: number;
+  /** A strike whose wrist is missing after its end frame is emitted once this long has passed. */
   strikeConfirmMs: number;
-  strikeMaxReturnRatio: number;
+  /** Within this long after a strike, the next descent starts at the raw local high rather than the median one. */
+  strikeRhythmMs: number;
   /** The strike fires when downward speed falls below this fraction of its peak. */
   strikeEndRatio: number;
   /** Peak speed that maps to strength 1. */
@@ -82,9 +92,13 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
   filterUnitsPerScreen: 1000,
 
   strikeMinSpeed: 1.4,
-  strikeMinTravel: 0.06,
+  strikeMinTravel: 0.08,
+  strikeStartWindowMs: 60,
+  strikeDriftWindowMs: 300,
   strikeConfirmMs: 60,
-  strikeMaxReturnRatio: 0.5,
+  strikeJumpRatio: 0.7,
+  strikeSnapBackTolerance: 0.02,
+  strikeRhythmMs: 500,
   strikeEndRatio: 0.3,
   strikeFullSpeed: 4,
   strikeOpenMin: 0.5,

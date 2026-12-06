@@ -422,11 +422,20 @@ describe("GestureEngine strike frame-rate independence", () => {
     expect(registered(15, 0.2, 100)).toBe(10);
   });
 
-  it("reports the end position and end time, not the confirmation frame", () => {
-    const [s] = strikesFor(30, 0.2, 100, 0);
-    expect(s?.at.y).toBeGreaterThan(0.5);
-    // The hand arrives at 600 ms; the candidate ends within two frames of that, the confirmation one frame later.
-    expect(s?.t).toBeLessThanOrEqual(700);
+  it("stamps the strike with the end frame's time, confirmed on the following frame", () => {
+    const step = 1000 / FPS;
+    const frames = seq(0, 2000, (ms) => {
+      const t = ms - 500;
+      const u = t <= 0 ? 0 : t >= 100 ? 1 : (1 - Math.cos((Math.PI * t) / 100)) / 2;
+      return { r: { x: 0.66, y: 0.35 + 0.2 * u } };
+    });
+    const engine = new GestureEngine();
+    const emitted = frames.flatMap((f, i) => ofType(engine.update(f), "strike").map((s) => ({ s, i })));
+    expect(emitted).toHaveLength(1);
+    const { s, i } = emitted[0]!;
+    expect(s.t).toBe(frames[i - 1]!.t);
+    expect(s.t).toBeGreaterThanOrEqual(600 - step);
+    expect(s.at.y).toBeGreaterThan(0.5);
   });
 
   it("drops a candidate whose raw wrist snaps back up on the next frame", () => {
@@ -441,5 +450,130 @@ describe("GestureEngine strike frame-rate independence", () => {
       );
       expect(ofType(intents, "strike")).toHaveLength(0);
     }
+  });
+});
+
+describe("GestureEngine strike robustness", () => {
+  const rng = (seed: number) => () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  const count = (frames: BodyFrame[]) => ofType(run(frames), "strike").length;
+
+  /** `n` strikes: cosine down `travel` in `down` ms, cosine back up in `up` ms, starting at 500 ms. */
+  const rhythm = (fps: number, n: number, down: number, up: number, travel: number) => {
+    const period = down + up;
+    return seq(0, 500 + n * period + 500, (ms) => {
+      const t = ms - 500;
+      let u = 0;
+      if (t > 0 && t < n * period) {
+        const m = t % period;
+        u = m < down ? (1 - Math.cos((Math.PI * m) / down)) / 2 : (1 + Math.cos((Math.PI * (m - down)) / up)) / 2;
+      }
+      return { r: { x: 0.66, y: 0.35 + travel * u } };
+    }, fps);
+  };
+
+  it("registers rhythmic strikes at 5 per second (0.2 down in 100 ms, up in 100 ms)", () => {
+    expect(count(rhythm(30, 15, 100, 100, 0.2))).toBeGreaterThanOrEqual(14);
+    expect(count(rhythm(20, 12, 100, 100, 0.2))).toBeGreaterThanOrEqual(11);
+  });
+
+  /** 20 s of both wrists at rest with uniform jitter and a fraction of frames glitched by +/- `glitch`. */
+  const glitchy = (fps: number, seed: number, jitter: number, p: number, glitch: number) => {
+    const rand = rng(seed * 7919);
+    const noisy = (q: Vec2): Vec2 => {
+      const g = rand() < p ? (rand() < 0.5 ? -glitch : glitch) : 0;
+      return { x: q.x + (rand() * 2 - 1) * jitter, y: q.y + (rand() * 2 - 1) * jitter + g };
+    };
+    return seq(0, 20000, () => ({ l: noisy(L_REST), r: noisy(R_REST) }), fps);
+  };
+
+  it.each([30, 20, 15])("emits no strikes for 2 percent +/-0.08 glitches over 20 seeds at %i fps", (fps) => {
+    let total = 0;
+    for (let seed = 1; seed <= 20; seed++) total += count(glitchy(fps, seed, 0.01, 0.02, 0.08));
+    expect(total).toBe(0);
+  });
+
+  it("emits at most one strike for 5% +/-0.10 glitches over 10 seeds", () => {
+    let total = 0;
+    for (let seed = 1; seed <= 10; seed++) total += count(glitchy(30, seed, 0.01, 0.05, 0.1));
+    expect(total).toBeLessThanOrEqual(1);
+  });
+
+  it.each(["linear", "cosine"])("emits no strikes for a slow %s 0.3 lowering over 1 s with +/-0.03 jitter (20 runs)", (shape) => {
+    let total = 0;
+    for (let seed = 1; seed <= 20; seed++) {
+      const rand = rng(seed * 31);
+      const frames = seq(0, 3000, (ms) => {
+        const v = Math.min(1, Math.max(0, (ms - 500) / 1000));
+        const u = shape === "linear" ? v : (1 - Math.cos(Math.PI * v)) / 2;
+        return { r: { x: 0.66, y: 0.35 + 0.3 * u + (rand() * 2 - 1) * 0.03 } };
+      });
+      total += count(frames);
+    }
+    expect(total).toBe(0);
+  });
+
+  it("emits a strike whose wrist is lost as soon as the hand arrives, stamped with the last frame that had it", () => {
+    // 0.2 in 100 ms from 500 ms at 30 fps: the hand arrives at 600 ms; frames from 633 ms on have no wrist.
+    for (const missMs of [40, 100, 200]) {
+      const frames = seq(0, 1500, (ms) => {
+        if (ms > 610 && ms < 610 + missMs) return { r: undefined };
+        const m = ms - 500;
+        const u = m <= 0 ? 0 : m >= 100 ? 1 : (1 - Math.cos((Math.PI * m) / 100)) / 2;
+        return { r: { x: 0.66, y: 0.35 + 0.2 * u } };
+      });
+      const strikes = ofType(run(frames), "strike");
+      expect(strikes).toHaveLength(1);
+      expect(strikes[0]?.t).toBeCloseTo(600, 6);
+      expect(strikes[0]?.at.y).toBeGreaterThan(0.5);
+    }
+  });
+
+  /** A 0.2-in-100 ms strike at 30 fps whose wrist is lost from `from` ms for `ms` ms. */
+  const strikeThenLost = (from: number, ms: number, after: Vec2 | "stay" = "stay") =>
+    seq(0, 2000, (t) => {
+      const m = t - 500;
+      const u = m <= 0 ? 0 : m >= 100 ? 1 : (1 - Math.cos((Math.PI * m) / 100)) / 2;
+      if (t >= from && t < from + ms) return { r: undefined };
+      if (after !== "stay" && t >= from + ms) return { r: after };
+      return { r: { x: 0.66, y: 0.35 + 0.2 * u } };
+    });
+
+  it("emits a strike whose wrist is lost right after it ends once the confirm window passes", () => {
+    // Find the end frame of the clean strike, then lose the wrist from the next frame on.
+    const clean = run(strikeThenLost(0, 0));
+    const endT = ofType(clean, "strike")[0]!.t;
+    const frames = strikeThenLost(endT + 1, 1000);
+    const engine = new GestureEngine();
+    const emitted = frames.flatMap((f) => ofType(engine.update(f), "strike").map((s) => ({ s, at: f.t })));
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]!.s.t).toBe(endT);
+    // Held through the missing frames until 60 ms after the end, not dropped and not emitted early.
+    expect(emitted[0]!.at - endT).toBeGreaterThanOrEqual(60);
+    expect(emitted[0]!.at - endT).toBeLessThan(60 + 1000 / FPS);
+  });
+
+  it("confirms a strike when the wrist returns still down within the window", () => {
+    const clean = run(strikeThenLost(0, 0));
+    const endT = ofType(clean, "strike")[0]!.t;
+    expect(ofType(run(strikeThenLost(endT + 1, 40)), "strike").map((s) => s.t)).toEqual([endT]);
+  });
+
+  it("drops a one-frame descent whose wrist is lost and then reappears back at rest", () => {
+    // A teleport down in one frame, lost right after its end frame, then back at the start: an outlier.
+    const TOP: Vec2 = { x: 0.66, y: 0.35 };
+    const DOWN: Vec2 = { x: 0.66, y: 0.6 };
+    const teleport = (lostFrom: number, back: Vec2) =>
+      seq(0, 2000, (ms) => {
+        if (ms < 1000) return { r: TOP };
+        if (ms < lostFrom) return { r: DOWN };
+        if (ms < lostFrom + 40) return { r: undefined };
+        return { r: back };
+      });
+    const endT = ofType(run(teleport(Infinity, DOWN)), "strike")[0]!.t;
+    expect(ofType(run(teleport(endT + 1, TOP)), "strike")).toHaveLength(0);
+    expect(ofType(run(teleport(endT + 1, DOWN)), "strike").map((s) => s.t)).toEqual([endT]);
   });
 });

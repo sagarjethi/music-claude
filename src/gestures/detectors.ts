@@ -57,16 +57,27 @@ interface Smoothed {
 }
 
 interface StrikeState {
-  /** Previous filtered and raw wrist y. */
-  prev?: { y: number; rawY: number; t: number };
-  /** Raw wrist y where its current downward run began (its last local high point). */
-  descentRawY: number;
-  /** Raw wrist y where the armed motion began; undefined while not armed. */
-  startRawY?: number;
+  /** Last up to 5 raw wrist y samples. */
+  raw: number[];
+  /** Recent 5-sample medians of raw y, kept for strikeDriftWindowMs, to find where a descent began. */
+  tops: Array<{ t: number; y: number }>;
+  /** Previous frame: filtered wrist, raw y and hand openness. */
+  prev?: { at: Vec2; rawY: number; open: number; t: number };
+  /** Raw y where the current downward run began (the raw wrist's last local high point). */
+  rawTopY: number;
+  /** Largest single raw frame-to-frame rise since rawTopY. */
+  jump: number;
+  /** Where the armed motion began; undefined while not armed. */
+  startY?: number;
+  /** When it began, and the slow downward drift the hand already had then (screen heights/s). */
+  startT: number;
+  drift: number;
+  /** Lowest raw wrist position (largest y) reached since arming. */
+  bottomY: number;
   /** Peak downward filtered speed of the current motion. */
   peak: number;
-  /** A strike waiting for confirmation on a later frame. */
-  pending?: { intent: Extract<Intent, { type: "strike" }>; endRawY: number; travel: number };
+  /** A strike waiting for confirmation on a later frame; snapFrom (its start) is set when its descent was one jump. */
+  pending?: { intent: Extract<Intent, { type: "strike" }>; snapFrom?: number };
   lastStrikeT: number;
 }
 
@@ -92,10 +103,7 @@ export class GestureEngine {
   private readonly filters;
   private lastT = -Infinity;
 
-  private readonly strikes: Record<Hand, StrikeState> = {
-    l: { descentRawY: 0, peak: 0, lastStrikeT: -Infinity },
-    r: { descentRawY: 0, peak: 0, lastStrikeT: -Infinity },
-  };
+  private readonly strikes: Record<Hand, StrikeState>;
   /** Last filtered wrist positions, held briefly through dropouts for intensity. */
   private readonly lastWrist: { l?: { p: Vec2; t: number }; r?: { p: Vec2; t: number } } = {};
   private level?: Level;
@@ -111,6 +119,7 @@ export class GestureEngine {
 
   constructor(cfg: Partial<GestureConfig> = {}) {
     this.cfg = { ...DEFAULT_GESTURE_CONFIG, ...cfg };
+    this.strikes = { l: this.newStrikeState(), r: this.newStrikeState() };
     this.filters = {
       wristL: new PointFilter(this.cfg),
       wristR: new PointFilter(this.cfg),
@@ -175,68 +184,123 @@ export class GestureEngine {
     }
   }
 
+  private newStrikeState(): StrikeState {
+    return { raw: [], tops: [], rawTopY: 0, jump: 0, startT: 0, drift: 0, bottomY: 0, peak: 0, lastStrikeT: -Infinity };
+  }
+
   /**
-   * A downward speed spike on the filtered wrist, ended when the speed falls below strikeEndRatio of its peak.
-   * The candidate needs strikeMinTravel of raw downward travel and is confirmed on the next frame (see
-   * GestureConfig.strikeConfirmMs), which rejects outliers without depending on the frame rate.
+   * A downward speed spike on the filtered wrist, ended when the speed falls below strikeEndRatio of its peak, at
+   * the end frame's time and position. Outliers are rejected with checks that hold at any frame rate:
+   * - Start: where the descent began is the highest 5-sample median of raw y within strikeStartWindowMs before
+   *   arming, so an upward glitch of one or two frames cannot become the start (its return would read as a strike),
+   *   and a slow lowering's own drift stays out. Within strikeRhythmMs of this hand's last strike the raw local high
+   *   is used instead: mid-rhythm a one-frame top is real motion (at 20 fps a 5/s rhythm has 4 samples per stroke
+   *   and a median would erase it).
+   * - Travel: the raw wrist on the end frame must be strikeMinTravel below the start; a one-frame downward spike has
+   *   already returned by the end frame (the frame after the filtered peak). Downward drift the hand already had over
+   *   strikeDriftWindowMs before the start is subtracted, so a slow lowering plus jitter is not a strike.
+   * - Confirmation: if one raw frame-to-frame jump carried at least strikeJumpRatio of the descent (a teleport), the
+   *   next frame with a wrist must still be more than strikeSnapBackTolerance below the start; a two-frame outlier
+   *   fails this. Real motion spreads its descent over frames, so a fast rebound between rhythmic strikes is not
+   *   checked, and a strike caught in one jump at a low frame rate stays down. If the wrist goes missing first
+   *   (motion blur), the strike is emitted once strikeConfirmMs has passed. A wrist lost while the motion is still
+   *   armed ends it at the last frame that had the wrist.
    */
   private detectStrike(hand: Hand, sm: Smoothed, f: BodyFrame, out: Intent[]): void {
     const s = this.strikes[hand];
     const wrist = sm.wrists[hand];
     const raw = f.wrists[hand];
-    this.confirmStrike(s, raw, f.t, out);
+    this.confirmStrike(s, raw?.y, f.t, out);
     if (!wrist || !raw) {
+      // Lost mid-strike (motion blur at the bottom): the last frame with the wrist is the end frame.
+      if (s.prev && s.startY !== undefined) this.endStrike(s, hand, s.prev);
+      s.raw = [];
+      s.tops = [];
       s.prev = undefined;
-      s.startRawY = undefined;
+      s.startY = undefined;
       s.peak = 0;
       return;
     }
+    s.raw.push(raw.y);
+    if (s.raw.length > 5) s.raw.shift();
+    s.tops.push({ t: f.t, y: median(s.raw) });
+    while (s.tops[0] && f.t - s.tops[0].t > this.cfg.strikeDriftWindowMs) s.tops.shift();
     const prev = s.prev;
-    s.prev = { y: wrist.y, rawY: raw.y, t: f.t };
-    // The filtered wrist lags, so measure travel from where the raw wrist started going down.
-    if (!prev || raw.y <= prev.rawY) s.descentRawY = raw.y;
+    s.prev = { at: wrist, rawY: raw.y, open: f.hands[hand]?.open ?? 0, t: f.t };
+    // Descent shape: restarts where the raw wrist last moved up, keeps accumulating while armed.
+    const step = prev ? raw.y - prev.rawY : 0;
+    if (step > 0) s.jump = Math.max(s.jump, step);
+    else if (s.startY === undefined) {
+      s.rawTopY = raw.y;
+      s.jump = 0;
+    }
     if (!prev) return;
 
-    const down = (wrist.y - prev.y) / ((f.t - prev.t) / 1000);
-    if (s.startRawY === undefined) {
+    const down = (wrist.y - prev.at.y) / ((f.t - prev.t) / 1000);
+    if (s.startY === undefined) {
       if (down < this.cfg.strikeMinSpeed) return;
-      s.startRawY = s.descentRawY;
+      this.armStrike(s, f.t);
+      s.bottomY = raw.y;
       s.peak = down;
       return;
     }
+    s.bottomY = Math.max(s.bottomY, raw.y);
     if (down > s.peak) {
       s.peak = down;
       return;
     }
     if (down >= s.peak * this.cfg.strikeEndRatio) return;
+    this.endStrike(s, hand, s.prev);
+  }
 
+  /** Records where the motion that just armed began. */
+  private armStrike(s: StrikeState, t: number): void {
+    if (t - s.lastStrikeT <= this.cfg.strikeRhythmMs) {
+      // Mid-rhythm the rebound top is real motion even when it lasts one frame, which a median would clip.
+      s.startY = s.rawTopY;
+      s.startT = t;
+      s.drift = 0;
+      return;
+    }
+    const recent = s.tops.filter((p) => t - p.t <= this.cfg.strikeStartWindowMs);
+    const top = recent.reduce((a, b) => (b.y < a.y ? b : a));
+    s.startY = top.y;
+    s.startT = top.t;
+    const first = s.tops[0]!;
+    s.drift = top.t > first.t ? Math.max(0, (top.y - first.y) / ((top.t - first.t) / 1000)) : 0;
+  }
+
+  /** Ends the armed motion at `end`, turning it into a pending strike if it travelled far enough. */
+  private endStrike(s: StrikeState, hand: Hand, end: NonNullable<StrikeState["prev"]>): void {
+    const startY = s.startY ?? 0;
     const peak = s.peak;
-    const travel = raw.y - s.startRawY;
-    s.startRawY = undefined;
+    s.startY = undefined;
     s.peak = 0;
+    const travel = end.rawY - startY - (s.drift * (end.t - s.startT)) / 1000;
     if (travel < this.cfg.strikeMinTravel) return;
-    if (f.t - s.lastStrikeT < this.cfg.strikeCooldownMs) return;
+    if (end.t - s.lastStrikeT < this.cfg.strikeCooldownMs) return;
+    // A one-jump descent must still be down on the next frame.
+    const oneJump = s.jump >= this.cfg.strikeJumpRatio * (s.bottomY - startY);
     s.pending = {
-      travel,
-      endRawY: raw.y,
+      ...(oneJump ? { snapFrom: startY } : {}),
       intent: {
         type: "strike",
         hand,
-        at: { x: wrist.x, y: wrist.y },
-        open: (f.hands[hand]?.open ?? 0) > this.cfg.strikeOpenMin,
+        at: { x: end.at.x, y: end.at.y },
+        open: end.open > this.cfg.strikeOpenMin,
         strength: Math.min(1, Math.max(0, peak / this.cfg.strikeFullSpeed)),
-        t: f.t,
+        t: end.t,
       },
     };
   }
 
-  /** Resolves a pending strike against a later frame's raw wrist. */
-  private confirmStrike(s: StrikeState, raw: Vec2 | undefined, t: number, out: Intent[]): void {
+  /** Resolves a pending strike against a later frame's raw wrist y (undefined while the wrist is missing). */
+  private confirmStrike(s: StrikeState, y: number | undefined, t: number, out: Intent[]): void {
     const p = s.pending;
     if (!p) return;
-    if (!raw) {
+    if (y === undefined) {
       if (t - p.intent.t < this.cfg.strikeConfirmMs) return;
-    } else if (p.endRawY - raw.y > p.travel * this.cfg.strikeMaxReturnRatio) {
+    } else if (p.snapFrom !== undefined && y - p.snapFrom <= this.cfg.strikeSnapBackTolerance) {
       s.pending = undefined;
       return;
     }
@@ -365,6 +429,12 @@ export class GestureEngine {
     if (dir !== this.tilt.dir) this.tilt = { fired: false, dir };
     if (dir !== undefined && held(this.tilt, true, s.t, this.cfg.tiltHoldMs)) out.push({ type: "tilt", dir, t: s.t });
   }
+}
+
+/** Median of the values (the upper middle one for an even count, i.e. the lower screen position). */
+function median(v: number[]): number {
+  const sorted = [...v].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
 }
 
 /** Advances a hold; true exactly once when `active` has lasted `ms`. Releasing re-arms it. */

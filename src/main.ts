@@ -1,4 +1,8 @@
 const app = document.querySelector<HTMLDivElement>("#app");
 if (app) {
-  app.textContent = "AirTaal";
+  if (import.meta.env.DEV && new URLSearchParams(location.search).has("soundcheck")) {
+    void import("./dev/soundcheck").then(({ mountSoundcheck }) => mountSoundcheck(app));
+  } else {
+    app.textContent = "AirTaal";
+  }
 }

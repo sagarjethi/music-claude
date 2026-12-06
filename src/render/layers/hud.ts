@@ -1,10 +1,9 @@
-import { Mesh, PlaneGeometry, type Scene, type ShaderMaterial, type Texture } from "three";
-import { artMaterial, canvasTexture } from "../assets";
-import { rgb, type Rgb } from "../math";
+import { BufferAttribute, BufferGeometry, Mesh, PlaneGeometry, ShaderMaterial, type Scene, type Texture } from "three";
+import { PREMULTIPLIED, artMaterial, canvasTexture } from "../assets";
 import { TALA_NAMES } from "../devanagari";
+import { rgb } from "../math";
 import { disposeText, makeText, type SdfText } from "../text";
 import { Z, type FrameState, type Palette } from "../theme";
-import type { GlowBatch } from "./effects";
 import type { Template } from "../../templates/types";
 
 /** How the player did on one Play-along note. Drawn by the Play-along task; the stage only carries it. */
@@ -25,43 +24,67 @@ const APP_URL = "airtaal.app";
 const RIGHT = 1014;
 const DIYA_Y = 418;
 const DIYA_STEP = 52;
+const DIYAS = 3;
 /** Texture pixels per stage unit for the small painted lamps. */
 const DENSITY = 2;
-const FLAME_GLOW: Rgb = [1, 200 / 255, 90 / 255];
+/** The lamp row's box: three bowls, 4 units of air around them. */
+const ROW = { x: RIGHT - 22 - (DIYAS - 1) * DIYA_STEP - 26, y: DIYA_Y - 6, w: (DIYAS - 1) * DIYA_STEP + 52, h: 26 };
+/** A flame and its halo, around the wick at the origin. */
+const FLAME = { w: 76, h: 84, originY: 64 };
 
 const css = (hex: number, alpha = 1): string => {
   const [r, g, b] = rgb(hex);
   return `rgba(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)},${alpha})`;
 };
 
-function paint(w: number, h: number, ox: number, oy: number, draw: (g: CanvasRenderingContext2D) => void): Texture {
+function paint(w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): Texture {
   const canvas = document.createElement("canvas");
   canvas.width = w * DENSITY;
   canvas.height = h * DENSITY;
   const g = canvas.getContext("2d")!;
   g.scale(DENSITY, DENSITY);
-  g.translate(ox, oy);
   g.lineJoin = "round";
   draw(g);
   return canvasTexture(canvas, true);
 }
 
-function bowl(palette: Palette, lit: boolean): Texture {
-  return paint(48, 24, 24, 4, (g) => {
-    g.fillStyle = lit ? css(palette.light) : css(palette.text, 0.3);
-    g.strokeStyle = css(palette.ink);
-    g.lineWidth = 3;
-    g.beginPath();
-    g.moveTo(-20, 0);
-    g.quadraticCurveTo(0, 26, 20, 0);
-    g.closePath();
-    g.fill();
-    g.stroke();
+/**
+ * The row of three bowls with `lit` of them burning, counted from the left. An unlit bowl is a dark bowl with
+ * a gold rim, so the empty lamps still read against the trees and the row always shows how far there is to go.
+ */
+function lampRow(palette: Palette, lit: number): Texture {
+  return paint(ROW.w, ROW.h, (g) => {
+    for (let i = 0; i < DIYAS; i++) {
+      const on = i >= DIYAS - lit;
+      g.save();
+      g.translate(RIGHT - 22 - i * DIYA_STEP - ROW.x, DIYA_Y - ROW.y);
+      g.beginPath();
+      g.moveTo(-20, 0);
+      g.quadraticCurveTo(0, 26, 20, 0);
+      g.closePath();
+      // Ink first, wider, so the bowl separates from any ground; then the bowl and its rim.
+      g.strokeStyle = css(palette.ink);
+      g.lineWidth = 7;
+      g.stroke();
+      g.fillStyle = on ? css(palette.light) : css(palette.ink, 0.82);
+      g.fill();
+      g.strokeStyle = on ? css(palette.lightHigh) : css(palette.light, 0.9);
+      g.lineWidth = 2.5;
+      g.stroke();
+      g.restore();
+    }
   });
 }
 
 function flame(palette: Palette): Texture {
-  return paint(32, 40, 16, 38, (g) => {
+  return paint(FLAME.w, FLAME.h, (g) => {
+    g.translate(FLAME.w / 2, FLAME.originY);
+    const halo = g.createRadialGradient(0, -16, 0, 0, -16, 34);
+    halo.addColorStop(0, "rgba(255,200,90,.6)");
+    halo.addColorStop(0.35, "rgba(255,200,90,.27)");
+    halo.addColorStop(1, "rgba(255,200,90,0)");
+    g.fillStyle = halo;
+    g.fillRect(-FLAME.w / 2, -FLAME.originY, FLAME.w, FLAME.h);
     g.fillStyle = "#FFF3C4";
     g.strokeStyle = css(palette.accent);
     g.lineWidth = 3;
@@ -76,48 +99,94 @@ function flame(palette: Palette): Texture {
 
 /**
  * The in-canvas HUD: the watermark that is in every recording, the tala name and tempo, and one diya per
- * intensity level. Never bloomed, always inside the platform-safe area.
+ * intensity level. Never bloomed, always inside the platform-safe area. The lamps are two draws: the row of
+ * bowls, and every flame in one mesh.
  */
 export class Hud {
   state: HudState = { mode: "jam", intensity: 1, recording: null };
 
   private readonly texts: SdfText[] = [];
-  private readonly meshes: Mesh[] = [];
-  private readonly textures: Texture[] = [];
-  private readonly lit: Mesh[] = [];
-  private readonly unlit: Mesh[] = [];
-  private readonly flames: Mesh[] = [];
+  private readonly rows: Texture[];
+  private readonly fire: Texture;
+  private readonly row: Mesh;
+  private readonly flames: Mesh;
+  private shownLit = -1;
 
   constructor(
     private readonly scene: Scene,
     palette: Palette,
-    private readonly glow: GlowBatch,
     template: Template,
   ) {
     const order = Z.hud + 20;
-    // Watermark, poster treatment: ivory with an ink outline over a sindoor copy set down and right.
+    // Watermark, poster treatment kept light: ivory with an ink outline over a plain sindoor copy set a little
+    // down and right, so it still reads at thumbnail size.
     const size = 66;
-    const offset = size * 0.075;
-    this.text(APP_NAME, 66 + offset, 322 + offset, { role: "display", size, color: palette.accent, align: "left", outline: size * 0.07, renderOrder: order });
-    this.text(APP_NAME, 66, 322, { role: "display", size, color: palette.text, align: "left", outline: size * 0.035, renderOrder: order + 1 });
+    const offset = size * 0.055;
+    this.text(APP_NAME, 66 + offset, 322 + offset, { role: "display", size, color: palette.accent, align: "left", renderOrder: order });
+    this.text(APP_NAME, 66, 322, { role: "display", size, color: palette.text, align: "left", outline: size * 0.04, renderOrder: order + 1 });
     this.text(APP_URL, 68, 362, { role: "ui", size: 27, color: palette.light, align: "left", outline: 3.5, renderOrder: order + 2 });
 
     const [devanagari, latin] = TALA_NAMES[template.tala] ?? ["", template.tala];
     this.text(devanagari, RIGHT, 320, { role: "display", size: 56, color: palette.text, align: "right", outline: 56 * 0.08, renderOrder: order + 3 });
     this.text(`${latin}, ${template.bpm} bpm`, RIGHT, 360, { role: "ui", size: 27, color: palette.light, align: "right", outline: 3.5, renderOrder: order + 4 });
 
-    const bowls = [bowl(palette, false), bowl(palette, true)] as const;
-    const fire = flame(palette);
-    this.textures.push(...bowls, fire);
-    for (let i = 0; i < 3; i++) {
-      const x = RIGHT - 22 - i * DIYA_STEP;
-      this.unlit.push(this.sprite(bowls[0], 48, 24, x, DIYA_Y + 8, order + 5));
-      this.lit.push(this.sprite(bowls[1], 48, 24, x, DIYA_Y + 8, order + 5));
-      // The flame's geometry hangs from its base so the flicker stretches it upward.
-      const f = this.sprite(fire, 32, 40, x, DIYA_Y, order + 6);
-      f.geometry.translate(0, -18, 0);
-      this.flames.push(f);
+    this.rows = [0, 1, 2, 3].map((lit) => lampRow(palette, lit));
+    this.row = new Mesh(new PlaneGeometry(ROW.w, ROW.h), artMaterial(this.rows[0]!));
+    this.row.position.set(ROW.x + ROW.w / 2, ROW.y + ROW.h / 2, 0);
+    this.row.renderOrder = order + 5;
+    scene.add(this.row);
+
+    // One quad per lamp, leftmost first. The vertex shader stretches each flame upward from its wick to
+    // flicker, and folds away the flames past uLit.
+    this.fire = flame(palette);
+    const position = new Float32Array(DIYAS * 12);
+    const uv = new Float32Array(DIYAS * 8);
+    const lamp = new Float32Array(DIYAS * 4 * 3);
+    const index: number[] = [];
+    for (let n = 0; n < DIYAS; n++) {
+      const x = RIGHT - 22 - (DIYAS - 1 - n) * DIYA_STEP;
+      for (let c = 0; c < 4; c++) {
+        const right = c === 1 || c === 2;
+        const bottom = c >= 2;
+        position.set([right ? FLAME.w / 2 : -FLAME.w / 2, bottom ? FLAME.h - FLAME.originY : -FLAME.originY, 0], n * 12 + c * 3);
+        uv.set([right ? 1 : 0, bottom ? 1 : 0], n * 8 + c * 2);
+        lamp.set([x, DIYA_Y, n], (n * 4 + c) * 3);
+      }
+      index.push(n * 4, n * 4 + 1, n * 4 + 2, n * 4, n * 4 + 2, n * 4 + 3);
     }
+    const geometry = new BufferGeometry();
+    geometry.setAttribute("position", new BufferAttribute(position, 3));
+    geometry.setAttribute("uv", new BufferAttribute(uv, 2));
+    geometry.setAttribute("aLamp", new BufferAttribute(lamp, 3));
+    geometry.setIndex(index);
+    this.flames = new Mesh(
+      geometry,
+      new ShaderMaterial({
+        ...PREMULTIPLIED,
+        uniforms: { uMap: { value: this.fire }, uTime: { value: 0 }, uLit: { value: 0 } },
+        vertexShader: /* glsl */ `
+          attribute vec3 aLamp;
+          uniform float uTime;
+          uniform float uLit;
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            float on = step(aLamp.z, uLit - 0.5);
+            float stretch = 1.0 + 0.12 * sin(uTime * 9.0 + aLamp.z * 2.0);
+            vec2 p = aLamp.xy + vec2(position.x, position.y * (position.y < 0.0 ? stretch : 1.0)) * on;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 0.0, 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D uMap;
+          varying vec2 vUv;
+          void main() {
+            gl_FragColor = texture2D(uMap, vUv);
+          }`,
+      }),
+    );
+    this.flames.renderOrder = order + 6;
+    this.flames.frustumCulled = false;
+    scene.add(this.flames);
   }
 
   private text(str: string, x: number, y: number, style: Parameters<typeof makeText>[1]): void {
@@ -127,36 +196,24 @@ export class Hud {
     this.texts.push(t);
   }
 
-  private sprite(map: Texture, w: number, h: number, x: number, y: number, order: number): Mesh {
-    const mesh = new Mesh(new PlaneGeometry(w, h), artMaterial(map));
-    mesh.position.set(x, y, 0);
-    mesh.renderOrder = order;
-    this.scene.add(mesh);
-    this.meshes.push(mesh);
-    return mesh;
-  }
-
   update(f: FrameState): void {
-    for (let i = 0; i < 3; i++) {
-      // Lamps light from the left, one per intensity level.
-      const on = i >= 3 - f.intensity;
-      const flame = this.flames[i]!;
-      this.lit[i]!.visible = on;
-      this.unlit[i]!.visible = !on;
-      flame.visible = on;
-      if (!on) continue;
-      flame.scale.y = f.reducedMotion ? 1 : 1 + 0.12 * Math.sin(f.now * 9 + i * 2);
-      this.glow.add(flame.position.x, DIYA_Y - 16, 34, FLAME_GLOW, 0.6);
+    if (f.intensity !== this.shownLit) {
+      this.shownLit = f.intensity;
+      (this.row.material as ShaderMaterial).uniforms.uMap!.value = this.rows[f.intensity]!;
     }
+    this.flames.visible = f.intensity > 0;
+    const u = (this.flames.material as ShaderMaterial).uniforms;
+    u.uLit!.value = f.intensity;
+    u.uTime!.value = f.reducedMotion ? 0 : f.now;
   }
 
   dispose(): void {
     for (const t of this.texts) disposeText(t);
-    for (const m of this.meshes) {
+    for (const m of [this.row, this.flames]) {
       m.removeFromParent();
       m.geometry.dispose();
       (m.material as ShaderMaterial).dispose();
     }
-    for (const t of this.textures) t.dispose();
+    for (const t of [...this.rows, this.fire]) t.dispose();
   }
 }

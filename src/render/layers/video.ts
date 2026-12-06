@@ -10,9 +10,9 @@ import {
   type Scene,
   type Texture,
 } from "three";
-import { FLAT, artMaterial, canvasTexture, occluder, setOpacity, type Box } from "../assets";
+import { PREMULTIPLIED, canvasTexture, type Box } from "../assets";
 import { outCubic, rgb } from "../math";
-import { BLOOM_LAYER, Z, type FrameState, type Palette } from "../theme";
+import { Z, type FrameState, type Palette } from "../theme";
 
 /**
  * The player, v1: window mode from the visual spec (section 2, "Fallback"). The mirrored camera is shown
@@ -75,8 +75,6 @@ function archCanvas(draw: (g: CanvasRenderingContext2D) => void): HTMLCanvasElem
 
 export class VideoWindow {
   private readonly window: Mesh;
-  private readonly frame: Mesh;
-  private readonly shade: Mesh;
   private readonly material: ShaderMaterial;
   private readonly textures: Texture[] = [];
   private source: HTMLVideoElement | HTMLCanvasElement | null = null;
@@ -122,12 +120,13 @@ export class VideoWindow {
     );
     this.textures.push(mask, frame);
 
-    const quad = new PlaneGeometry(BOX.w, BOX.h);
+    // The picture and its frame are one draw: the frame is composited over the graded camera in the shader.
     this.material = new ShaderMaterial({
-      ...FLAT,
+      ...PREMULTIPLIED,
       uniforms: {
         uVideo: { value: null },
         uMask: { value: mask },
+        uFrame: { value: frame },
         uCover: { value: new Vector4(0, 0, 1, 1) },
         uInk: { value: rgb(palette.ink) },
         uTint: { value: rgb(palette.light) },
@@ -145,6 +144,7 @@ export class VideoWindow {
       fragmentShader: /* glsl */ `
         uniform sampler2D uVideo;
         uniform sampler2D uMask;
+        uniform sampler2D uFrame;
         uniform vec4 uCover;
         uniform vec3 uInk;
         uniform vec3 uTint;
@@ -152,28 +152,23 @@ export class VideoWindow {
         varying vec2 vUv;
         varying vec2 vPos;
         void main() {
-          // Cover-fit and mirrored, the same mapping the layout uses for tracked points.
+          // Cover-fit and mirrored: the stage view's own mapping, so the picture sits under the tracked points.
           vec2 uv = vec2(1.0 - (vPos.x - uCover.x) / uCover.z, (vPos.y - uCover.y) / uCover.w);
           vec3 c = texture2D(uVideo, uv).rgb;
           // Grade toward the template: lift shadows to the ink colour, then a 15 percent warm tint.
           vec3 lift = uInk * 0.6;
           c = lift + c * (1.0 - lift);
           c *= mix(vec3(1.0), uTint * 1.25, 0.15);
-          gl_FragColor = vec4(c, texture2D(uMask, vUv).a * uAlpha);
+          float inside = texture2D(uMask, vUv).a;
+          vec4 frame = texture2D(uFrame, vUv);
+          gl_FragColor = (vec4(c * inside, inside) * (1.0 - frame.a) + frame) * uAlpha;
         }`,
     });
-    this.window = new Mesh(quad, this.material);
+    this.window = new Mesh(new PlaneGeometry(BOX.w, BOX.h), this.material);
     this.window.position.set(BOX.x + BOX.w / 2, BOX.y + BOX.h / 2, 0);
     this.window.renderOrder = Z.player;
     this.window.visible = false;
-    this.frame = new Mesh(quad, artMaterial(frame));
-    this.frame.position.copy(this.window.position);
-    this.frame.renderOrder = Z.player + 1;
-    this.frame.visible = false;
-    this.shade = occluder(quad, mask, BLOOM_LAYER, Z.player);
-    this.shade.position.copy(this.window.position);
-    this.shade.visible = false;
-    scene.add(this.window, this.frame, this.shade);
+    scene.add(this.window);
   }
 
   /** The camera, or any canvas standing in for it (the dev page draws one). Passing a new source replaces the old. */
@@ -193,34 +188,23 @@ export class VideoWindow {
 
   update(f: FrameState): void {
     const src = this.source;
-    const w = src instanceof HTMLVideoElement ? src.videoWidth : (src?.width ?? 0);
-    const h = src instanceof HTMLVideoElement ? src.videoHeight : (src?.height ?? 0);
-    const live = !!src && w > 0 && h > 0;
+    const live = src instanceof HTMLVideoElement ? src.videoWidth > 0 && src.videoHeight > 0 : !!src && src.width > 0 && src.height > 0;
     this.window.visible = live;
-    this.frame.visible = live;
-    this.shade.visible = live;
     if (!live) return;
     if (this.feed instanceof CanvasTexture) this.feed.needsUpdate = true;
     if (this.shownAt < 0) this.shownAt = f.now;
-    // Cover-fit: the same numbers as toStage in the layout, so the picture sits under the tracked points.
-    const aspect = w / h;
-    const k = Math.max(1080 / aspect, 1920);
-    const cw = aspect * k;
-    (this.material.uniforms.uCover!.value as Vector4).set((1080 - cw) / 2, (1920 - k) / 2, cw, k);
-    const alpha = outCubic((f.now - this.shownAt) / 0.6);
-    this.material.uniforms.uAlpha!.value = alpha;
-    setOpacity(this.frame.material as ShaderMaterial, alpha);
-    setOpacity(this.shade.material as ShaderMaterial, alpha);
+    // Cover-fit by the stage view, exactly as toStage places tracked points.
+    const { width, height, videoAspect } = f.view;
+    const k = Math.max(width / videoAspect, height);
+    const w = videoAspect * k;
+    (this.material.uniforms.uCover!.value as Vector4).set((width - w) / 2, (height - k) / 2, w, k);
+    this.material.uniforms.uAlpha!.value = outCubic((f.now - this.shownAt) / 0.6);
   }
 
   dispose(): void {
     this.window.removeFromParent();
-    this.frame.removeFromParent();
-    this.shade.removeFromParent();
-    (this.shade.material as ShaderMaterial).dispose();
     this.window.geometry.dispose();
     this.material.dispose();
-    (this.frame.material as ShaderMaterial).dispose();
     this.feed?.dispose();
     for (const t of this.textures) t.dispose();
   }

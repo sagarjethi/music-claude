@@ -40,7 +40,9 @@ const I_MATRA_SYLLABLE = /((?:[\u0915-\u0939]\u094D)*[\u0915-\u0939]\u093C?)\u09
  * - An anusvara closing such a syllable (as in Dhin and Tin) is split off. Its anchor on the consonant lies
  *   under the matra's hook, so the renderer places the dot itself, just past the end of the hook.
  *
- * Conjuncts that need half forms or a reph are not handled; words that have them need a real shaper.
+ * Conjuncts that need half forms or a reph are not handled, and must not be added here. Words that have them
+ * (the Play-along judgement and grade words such as अच्छा, उस्ताद, शागिर्द) are to be drawn by the browser's own
+ * shaper: canvas text into a texture, not SDF text.
  */
 export function shape(text: string): { run: string; anusvara: boolean } {
   const run = text.replace(I_MATRA_SYLLABLE, "\u093F$1");

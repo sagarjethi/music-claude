@@ -34,8 +34,6 @@ export const fontUrl = (role: FontRole): string => assetUrl(FONT_FILES[role]);
 /** SDF cell size. 128 keeps 124-unit bol glyphs and their outlines crisp. */
 const SDF_GLYPH_SIZE = 128;
 
-const MIN_OUTLINE = 0.5;
-
 /** A colour whose components reach the screen unchanged (the stage composites in display space). */
 export const rawColor = (hex: number): Color => new Color().setHex(hex, LinearSRGBColorSpace);
 
@@ -44,7 +42,7 @@ export interface TextStyle {
   size: number;
   color: number;
   align?: "left" | "center" | "right";
-  /** Ink outline width in stage units. */
+  /** Ink outline width in stage units. An outline is a second draw call, so leave it off where the ground is known. */
   outline?: number;
   outlineColor?: number;
   renderOrder: number;
@@ -63,9 +61,7 @@ export function makeText(text: string, s: TextStyle): SdfText {
   t.anchorX = s.align ?? "center";
   t.anchorY = "bottom-baseline";
   t.color = rawColor(s.color);
-  // troika with three r187 draws nothing for a mesh that has no outline pass, so every text keeps at least a
-  // hairline of ink. All stage text is meant to carry an ink outline anyway (visual spec, section 4).
-  t.outlineWidth = Math.max(s.outline ?? 0, MIN_OUTLINE);
+  t.outlineWidth = s.outline ?? 0;
   t.outlineColor = rawColor(s.outlineColor ?? 0x140b2e);
   t.renderOrder = s.renderOrder;
   t.frustumCulled = false;

@@ -5,12 +5,10 @@ import {
   DoubleSide,
   LinearFilter,
   LinearMipmapLinearFilter,
-  Mesh,
   NoColorSpace,
   OneFactor,
   OneMinusSrcAlphaFactor,
   ShaderMaterial,
-  type BufferGeometry,
   type Texture,
 } from "three";
 
@@ -143,11 +141,14 @@ export function canvasTexture(canvas: HTMLCanvasElement, mipmaps = false): Textu
  * The element's bounding box in its own coordinates, padded for strokes. Measured by attaching a copy to the
  * page for a moment, since a detached SVG has no geometry.
  */
-export function measure(art: SvgArt, selector: string, pad: number): Box {
+export function measure(art: SvgArt, selector: string, pad: number, strip?: string): Box {
   const svg = document.createElementNS(SVG_NS, "svg");
   svg.setAttribute("style", "position:absolute;left:-9999px;top:0;width:10px;height:10px;visibility:hidden");
   const copy = document.importNode(artElement(art, selector), true) as SVGGraphicsElement;
   copy.removeAttribute("transform");
+  if (strip) copy.querySelectorAll(strip).forEach((n) => n.remove());
+  // The art's <defs> come along, because a <use> has no size without the thing it points at.
+  svg.innerHTML = art.defs;
   svg.append(copy);
   document.body.append(svg);
   const b = copy.getBBox();
@@ -203,34 +204,3 @@ export function artMaterial(map: Texture): ShaderMaterial {
 export const setOpacity = (m: ShaderMaterial, opacity: number): void => {
   m.uniforms.uOpacity!.value = opacity;
 };
-
-/**
- * A black copy of a textured shape that exists only in the bloom pass (pass BLOOM_LAYER as `layer`), so light
- * behind an opaque thing, such as lotuses behind a drum, does not bloom through it. Invisible in the picture
- * itself.
- */
-export function occluder(geometry: BufferGeometry, alphaMap: Texture, layer: number, renderOrder: number): Mesh {
-  const mesh = new Mesh(
-    geometry,
-    new ShaderMaterial({
-      ...PREMULTIPLIED,
-      uniforms: { uMap: { value: alphaMap }, uOpacity: { value: 1 } },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }`,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D uMap;
-        uniform float uOpacity;
-        varying vec2 vUv;
-        void main() {
-          gl_FragColor = vec4(0.0, 0.0, 0.0, texture2D(uMap, vUv).a * uOpacity);
-        }`,
-    }),
-  );
-  mesh.layers.set(layer);
-  mesh.renderOrder = renderOrder;
-  return mesh;
-}

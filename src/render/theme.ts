@@ -1,6 +1,6 @@
 import type { NoteEvent } from "../engine/noteEvents";
 import type { GridPos } from "../engine/tala";
-import type { Layout } from "../layout/stageLayout";
+import type { Layout, StageView } from "../layout/stageLayout";
 import type { BodyFrame } from "../tracking/bodyFrame";
 import type { QualityStep } from "./quality";
 import type { Stage } from "./stage";
@@ -31,6 +31,10 @@ export const Z = {
   border: 800,
 } as const;
 
+/** The stage in pixels. Layout maths uses these, never the canvas size, which a quality rung may not match. */
+export const STAGE_W = 1080;
+export const STAGE_H = 1920;
+
 /** Objects on this three.js layer feed the bloom; everything else (HUD, border, instruments) never blooms. */
 export const BLOOM_LAYER = 1;
 
@@ -59,6 +63,8 @@ export interface FrameState {
   intensity: 0 | 1 | 2 | 3;
   frame: BodyFrame;
   layout: Layout;
+  /** How normalized camera coordinates map to stage pixels. The stage owns it; the layout must use the same one. */
+  view: StageView;
   present: boolean;
   head: Pt;
   shoulderL: Pt;

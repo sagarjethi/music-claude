@@ -2,6 +2,8 @@ import { NoteBus } from "../engine/noteEvents";
 import { TALAS, posAt } from "../engine/tala";
 import { bolToStrokes } from "../instruments/bols";
 import { DEFAULT_STAGE, computeLayout, toStage, type Layout } from "../layout/stageLayout";
+// The fixture lives with the tests and is pulled into this dev-only chunk; nothing of it ships.
+import fixture from "../../tests/fixtures/bodyframes/strike-right.json?raw";
 import { elbow } from "../render/layers/body";
 import { Stage } from "../render/stage";
 import { BAITHAK } from "../templates/baithak";
@@ -19,6 +21,7 @@ import { createReplayTracker } from "../tracking/replayTracker";
  *   ?stage&intensity=3  intensity level 0..3
  *   ?stage&novideo      no stand-in camera picture
  *   ?stage&fixedquality stay at full quality however slow the frames, for measuring
+ *   ?stage&quality=4    start on a quality rung 0..4
  */
 
 const TEMPLATE = BAITHAK;
@@ -139,14 +142,14 @@ export async function mountStagePreview(root: HTMLElement): Promise<void> {
   readout.style.cssText = "position:fixed;left:8px;top:8px;font:12px ui-monospace,monospace;color:#f7ebd3;opacity:.8";
   root.append(host, readout);
 
-  const res = await fetch(`${import.meta.env.BASE_URL}dev-fixtures/strike-right.json`);
-  const frames = ((await res.json()) as BodyFrame[]).map(reframe);
+  const frames = (JSON.parse(fixture) as BodyFrame[]).map(reframe);
   const first = frames[0];
   if (!first) throw new Error("strike-right fixture is empty");
 
   const stage = await Stage.create(host, { width: 1080, height: 1920, adaptiveQuality: frozenAt === null && !params.has("fixedquality") });
   await stage.setTemplate(TEMPLATE);
   stage.setHud({ mode: "jam", intensity, recording: null });
+  if (params.has("quality")) stage.debug.setQuality(Math.min(4, Math.max(0, Math.round(Number(params.get("quality"))))) as 0 | 1 | 2 | 3 | 4);
 
   const camera = document.createElement("canvas");
   camera.width = 1280;
@@ -175,7 +178,7 @@ export async function mountStagePreview(root: HTMLElement): Promise<void> {
 
   let layout: Layout | null = null;
   const step = (frame: BodyFrame, now: number) => {
-    layout = computeLayout(frame, TEMPLATE, layout);
+    layout = computeLayout(frame, TEMPLATE, layout, stage.view);
     schedule(now + 0.1);
     stage.update(frame, layout, posAt(now, 0, TEMPLATE.bpm, TALA), now);
     bus.flush(now);

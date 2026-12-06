@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { NoteEvent } from "../../src/engine/noteEvents";
 import type { GridPos } from "../../src/engine/tala";
-import { computeLayout } from "../../src/layout/stageLayout";
+import { DEFAULT_STAGE, computeLayout, hitTest, toStage, type StageView } from "../../src/layout/stageLayout";
 import { Stage } from "../../src/render/stage";
 import { BAITHAK } from "../../src/templates/baithak";
-import type { BodyFrame } from "../../src/tracking/bodyFrame";
+import type { BodyFrame, Vec2 } from "../../src/tracking/bodyFrame";
 
 /** A player standing where the visual spec's reference player stands, in normalized mirrored video space. */
 const FRAME: BodyFrame = {
@@ -16,6 +16,7 @@ const FRAME: BodyFrame = {
   wrists: { l: { x: 0.44, y: 0.56 }, r: { x: 0.566, y: 0.59 } },
   hands: {},
 };
+const POS: GridPos = { cycle: 0, beat: 1, sixteenth: 0 };
 
 let stage: Stage | undefined;
 afterEach(() => {
@@ -24,20 +25,24 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+async function baithakStage(): Promise<Stage> {
+  const host = document.createElement("div");
+  document.body.append(host);
+  stage = await Stage.create(host, { width: 1080, height: 1920, adaptiveQuality: false });
+  await stage.setTemplate(BAITHAK);
+  return stage;
+}
+
 describe("Stage", () => {
   it("answers a dayan Na with a drum reaction and a bol label in Latin and Devanagari", async () => {
-    const host = document.createElement("div");
-    document.body.append(host);
-    stage = await Stage.create(host, { width: 1080, height: 1920 });
-    expect(stage.canvas.width).toBe(1080);
-    expect(stage.canvas.height).toBe(1920);
-    await stage.setTemplate(BAITHAK);
+    const s = await baithakStage();
+    expect(s.canvas.width).toBe(1080);
+    expect(s.canvas.height).toBe(1920);
 
-    const pos: GridPos = { cycle: 0, beat: 1, sixteenth: 0 };
-    const layout = computeLayout(FRAME, BAITHAK, null);
-    stage.update(FRAME, layout, pos, 1.0);
-    expect(stage.debug.reactionScale("dayan")).toBe(1);
-    expect(stage.debug.bolLabels()).toEqual([]);
+    const layout = computeLayout(FRAME, BAITHAK, null, s.view);
+    s.update(FRAME, layout, POS, 1.0);
+    expect(s.debug.reactionScale("dayan")).toBe(1);
+    expect(s.debug.bolLabels()).toEqual([]);
 
     const note: NoteEvent = {
       time: 1.0,
@@ -46,14 +51,76 @@ describe("Stage", () => {
       velocity: 0.9,
       source: "player",
       zoneId: "zone-dayan-rim",
-      grid: pos,
+      grid: POS,
     };
-    stage.onNote(note);
-    for (let i = 1; i <= 3; i++) stage.update(FRAME, layout, pos, 1.0 + i / 60);
+    s.onNote(note);
+    for (let i = 1; i <= 3; i++) s.update(FRAME, layout, POS, 1.0 + i / 60);
 
-    expect(stage.debug.reactionScale("dayan")).not.toBe(1);
-    expect(stage.debug.reactionScale("baya")).toBe(1);
-    expect(stage.debug.bolLabels()).toContain("Na");
-    expect(stage.debug.bolLabels()).toContain("ना");
+    expect(s.debug.reactionScale("dayan")).not.toBe(1);
+    expect(s.debug.reactionScale("baya")).toBe(1);
+    expect(s.debug.bolLabels()).toContain("Na");
+    expect(s.debug.bolLabels()).toContain("ना");
+  }, 60_000);
+
+  it("draws a hand where the hit test finds it, for a 4:3 camera as for a 16:9 one", async () => {
+    const s = await baithakStage();
+    expect(s.view).toEqual(DEFAULT_STAGE);
+
+    for (const videoAspect of [4 / 3, 16 / 9]) {
+      const view: StageView = { width: 1080, height: 1920, videoAspect };
+      s.setView(view);
+      expect(s.view).toEqual(view);
+      const layout = computeLayout(FRAME, BAITHAK, null, s.view);
+      const drum = layout.dayan!.center;
+      // The wrist that sits exactly on the dayan's head centre: cover-fit inverted by hand. The picture is
+      // 1920 tall and 1920 * aspect wide, centred on the 1080-wide stage.
+      const pictureW = 1920 * videoAspect;
+      const wrist: Vec2 = { x: (drum.x - (1080 - pictureW) / 2) / pictureW, y: drum.y / 1920 };
+      const frame: BodyFrame = { ...FRAME, wrists: { r: wrist } };
+
+      s.update(frame, layout, POS, 2.0);
+
+      // The stage drew the hand mark on the drum centre...
+      expect(s.state.wristR.ok).toBe(true);
+      expect(s.state.wristR.x).toBeCloseTo(drum.x, 6);
+      expect(s.state.wristR.y).toBeCloseTo(drum.y, 6);
+      // ...which is the pixel the hit test is given, and it is the dayan's centre zone.
+      const hit = hitTest(toStage(wrist, s.view), layout, BAITHAK);
+      expect(hit?.instrument).toBe("dayan");
+      expect(hit?.zone.id).toBe("zone-dayan-syahi");
+    }
+  }, 60_000);
+
+  it("rejects a view that is not the 1080 x 1920 stage", async () => {
+    const s = await baithakStage();
+    expect(() => s.setView({ width: 720, height: 1280, videoAspect: 16 / 9 })).toThrow(RangeError);
+    expect(() => s.setView({ width: 1080, height: 1920, videoAspect: 0 })).toThrow(RangeError);
+  }, 60_000);
+
+  it("keeps the canvas at 1080 x 1920 on every quality rung, so a recording never shrinks", async () => {
+    const s = await baithakStage();
+    const layout = computeLayout(FRAME, BAITHAK, null, s.view);
+    for (const rung of [0, 1, 2, 3, 4, 0] as const) {
+      s.debug.setQuality(rung);
+      s.update(FRAME, layout, POS, 3.0 + rung);
+      expect(s.debug.quality()).toBe(rung);
+      expect([s.canvas.width, s.canvas.height]).toEqual([1080, 1920]);
+    }
+  }, 60_000);
+
+  it("survives being destroyed while a template is still loading, and a second setTemplate overtaking the first", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const s = await Stage.create(host, { width: 1080, height: 1920, adaptiveQuality: false });
+    const first = s.setTemplate(BAITHAK);
+    const second = s.setTemplate(BAITHAK);
+    await Promise.all([first, second]);
+    expect(s.template).toBe(BAITHAK);
+    s.update(FRAME, computeLayout(FRAME, BAITHAK, null, s.view), POS, 1.0);
+
+    const loading = s.setTemplate(BAITHAK);
+    s.destroy();
+    await expect(loading).resolves.toBeUndefined();
+    expect(host.querySelector("canvas")).toBeNull();
   }, 60_000);
 });

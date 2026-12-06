@@ -99,24 +99,26 @@ export class GlowBatch {
 
 const POP_SIZE = 104;
 const POP_LIFE = 0.62;
-/** Poster treatment: the accent copy sits this far down and right, in em. */
-const POSTER_OFFSET = 0.075;
+/**
+ * Poster treatment, kept light so the glyph stays clean at thumbnail size: a plain accent copy this far down
+ * and right, in em, under the inked main glyph. (The copy has no outline of its own.)
+ */
+const POSTER_OFFSET = 0.055;
 
 interface PopSlot {
   group: Group;
   main: SdfText;
   shadow: SdfText;
   latin: SdfText;
+  /** The bol this slot is meant to show. */
   devanagari: string;
+  /** The bol its meshes have actually been laid out with; differs while a swap is in flight. */
+  landed: string;
   t0: number;
   x: number;
   y: number;
   size: number;
   active: boolean;
-  /** False while a text swap is still being laid out; the slot stays hidden until it lands. */
-  ready: boolean;
-  /** Bumped on every reuse, so a slow text swap cannot reveal a slot that has moved on. */
-  generation: number;
 }
 
 /**
@@ -140,8 +142,6 @@ export class BolPops {
         role: "display",
         size: POP_SIZE,
         color: palette.accent,
-        outline: POP_SIZE * 0.07,
-        outlineColor: palette.ink,
         renderOrder: order,
       });
       shadow.position.set(POP_SIZE * POSTER_OFFSET, POP_SIZE * POSTER_OFFSET, 0);
@@ -149,7 +149,7 @@ export class BolPops {
         role: "display",
         size: POP_SIZE,
         color: palette.lightHigh,
-        outline: POP_SIZE * 0.035,
+        outline: POP_SIZE * 0.045,
         outlineColor: palette.ink,
         renderOrder: order + 1,
       });
@@ -165,7 +165,7 @@ export class BolPops {
       group.add(shadow, main, lat);
       group.visible = false;
       scene.add(group);
-      this.slots.push({ group, main, shadow, latin: lat, devanagari, t0: -10, x: 0, y: 0, size: POP_SIZE, active: false, ready: true, generation: 0 });
+      this.slots.push({ group, main, shadow, latin: lat, devanagari, landed: devanagari, t0: -10, x: 0, y: 0, size: POP_SIZE, active: false });
     }
   }
 
@@ -184,15 +184,12 @@ export class BolPops {
     slot.active = true;
     slot.group.rotation.z = tilt;
     slot.group.visible = false;
-    const generation = ++slot.generation;
-    if (slot.devanagari === devanagari) {
-      slot.ready = true;
-      return;
-    }
+    if (slot.devanagari === devanagari) return;
+    // A swap: the slot stays hidden until its meshes hold this bol. `landed` only moves when the text that
+    // finished laying out is still the one wanted, so an overtaken swap can never show stale glyphs.
     slot.devanagari = devanagari;
-    slot.ready = false;
     void Promise.all([setText(slot.main, devanagari), setText(slot.shadow, devanagari), setText(slot.latin, latin)]).then(() => {
-      if (slot.generation === generation) slot.ready = true;
+      if (slot.devanagari === devanagari) slot.landed = devanagari;
     });
   }
 
@@ -219,7 +216,7 @@ export class BolPops {
         s.group.visible = false;
         continue;
       }
-      if (!s.ready) continue;
+      if (s.landed !== s.devanagari) continue;
       const k = (f.reducedMotion ? 1 : outBack(age / 0.13)) * (s.size / POP_SIZE);
       const alpha = 1 - clamp((age - 0.42) / 0.2);
       s.group.visible = true;
@@ -233,7 +230,7 @@ export class BolPops {
 
   /** The strings of every pop on screen right now. */
   visibleLabels(out: string[]): string[] {
-    for (const s of this.slots) if (s.active && s.ready) out.push(textOf(s.main), textOf(s.latin));
+    for (const s of this.slots) if (s.active && s.landed === s.devanagari) out.push(textOf(s.main), textOf(s.latin));
     return out;
   }
 

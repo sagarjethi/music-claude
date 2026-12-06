@@ -1,21 +1,24 @@
 import { FilesetResolver, HandLandmarker, ImageSegmenter, type ImageSegmenterResult } from "@mediapipe/tasks-vision";
 import { Mixer } from "../engine/mixer";
-import { TALAS, nextSixteenthTime, nextVibhagTime, posAt, sixteenthDur } from "../engine/tala";
+import { TALAS, nextSamTime, nextSixteenthTime, nextVibhagTime, posAt, sixteenthDur } from "../engine/tala";
+import { Looper } from "./looper";
+import { thekaFor } from "./compositions";
+import { TempoFollower } from "./tempo";
+import { Accompanist, type Reaction } from "./accompanist";
 import { createTablaVoice } from "../instruments/synth/tabla";
 import { createTanpuraVoice, type TanpuraVoice } from "../instruments/synth/tanpura";
-import { bolToStrokes, type Bol } from "../instruments/bols";
 import { loadArt, zoneAt, type Art } from "./art";
 import { BHUPALI, nextPhrase, playDhol, playManjira, playShehnaiPhrase } from "./voices";
 import { loadSamples, SamplePlayer, type Source } from "./samples";
 import { showRecordSheet, type Submit } from "./recordSheet";
 import { velocityGain } from "../instruments/voice";
 
-const W = 1080, H = 1920, BPM = 90;
+const W = 1080, H = 1920;
+/** Starting tempo; the clock then follows the player (see TempoFollower). */
+const START_BPM = 90;
 /** Sa. Measured from the recorded dayan (fundamental about 262 Hz, overtones at 524 and 786 Hz), so the drone and melody match the real tabla. */
 const KEY = 261.63;
 const TALA = TALAS.teentaal;
-const BEAT = sixteenthDur(BPM) * 4;
-const THEKA: Bol[] = ["Dha", "Dhin", "Dhin", "Dha", "Dha", "Dhin", "Dhin", "Dha", "Dha", "Tin", "Tin", "Ta", "Ta", "Dhin", "Dhin", "Dha"];
 const GOLD = "#F2B544", SAFFRON = "#FF8C2A", CREAM = "#FFF3D6", LOTUS = "#FF6FA0";
 
 type Mode = "tabla" | "dhol";
@@ -109,6 +112,9 @@ export async function mountDemo(root: HTMLElement): Promise<void> {
       <button class="at-btn" id="theka" aria-pressed="false">Theka</button>
       <button class="at-btn" id="playalong" aria-pressed="false">Play-along</button>
       <button class="at-btn" id="melody" aria-pressed="false">Melody: Off</button>
+      <button class="at-btn" id="loop" aria-pressed="false">Loop</button>
+      <button class="at-btn" id="follow" aria-pressed="true">Follow tempo</button>
+      <button class="at-btn" id="answer" aria-pressed="true">Accompany</button>
       <button class="at-btn at-rec" id="rec">● Record</button>
     </div>
     </div>`;
@@ -192,6 +198,20 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     return input;
   };
   const bayaBus = { player: bayaOut(mixer.bus("player")), backing: bayaOut(mixer.bus("rhythm")) };
+  /** Backing tihai: "Dha Tete Dha -" three times, the last Dha landing exactly on Sam at `samAt`. */
+  const playTihaiTo = (samAt: number) => {
+    const d = sixteenthDur(bpm);
+    const phrase: (string[] | null)[] = [["na", "ge"], ["te"], ["te"], ["na", "ge"], null];
+    const len = phrase.length, gap = 1, dhaIdx = 3;
+    // The third repetition's Dha (index dhaIdx) must land on Sam.
+    const t0 = samAt - (2 * (len + gap) + dhaIdx) * d;
+    for (let r = 0; r < 3; r++) phrase.forEach((st, i) => {
+      if (!st) return;
+      const at = t0 + (r * (len + gap) + i) * d;
+      if (at >= ctx.currentTime) for (const s of st) playTabla(s, at, r === 2 && i === dhaIdx ? 0.9 : 0.6, "backing");
+    });
+    setTimeout(() => (samFlash = performance.now()), Math.max(0, (samAt - ctx.currentTime) * 1000));
+  };
   const playTabla = (stroke: string, t: number, v: number, source: Source) => {
     const out = mixer.bus(source === "player" ? "player" : "rhythm");
     const isBaya = BAYA_STROKES.has(stroke);
@@ -236,6 +256,19 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   // the clock (that hit is Sam, beat 1). Backing parts (tanpura, theka, shehnai) are opt-in buttons.
   // After IDLE_S without playing or backing, the clock resets so the next hit is Sam again.
   const IDLE_S = 10;
+  let bpm = START_BPM;
+  const beatLen = () => sixteenthDur(bpm) * 4;
+  /** Changes tempo without a jump: the current position in the cycle is kept and only the speed changes. */
+  const setTempo = (next: number) => {
+    if (Math.abs(next - bpm) < 0.5) return;
+    if (clockOn()) {
+      const now = ctx.currentTime;
+      const pos16 = (now - start) / sixteenthDur(bpm);
+      bpm = next;
+      start = now - pos16 * sixteenthDur(bpm);
+      nextBeat = start + Math.ceil((now - start) / beatLen() + 1e-9) * beatLen();
+    } else bpm = next;
+  };
   let start = Infinity;
   let drone: TanpuraVoice | null = null;
   let droneStart = Infinity;
@@ -246,7 +279,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const now = ctx.currentTime;
     lastPlayed = now;
     const fresh = !clockOn();
-    if (fresh) { start = now; nextBeat = now + BEAT; lastSamCycle = 0; samFlash = performance.now(); }
+    if (fresh) { start = now; nextBeat = now + beatLen(); lastSamCycle = 0; samFlash = performance.now(); }
     return fresh;
   };
   const setDrone = (on: boolean) => {
@@ -319,6 +352,64 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     b.onclick = () => { const v = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", String(v)); set(v); };
   };
   toggle("#theka", (v) => { theka = v; if (v) wake(); });
+
+  // Loop with overdub (positions in sixteenths, so a loop keeps its groove if the tempo moves),
+  // tempo following, and an accompanist that answers the player.
+  const CYCLE16 = 64;
+  const looper = new Looper(CYCLE16);
+  const tempo = new TempoFollower(START_BPM);
+  const accompanist = new Accompanist(() => sixteenthDur(bpm));
+  let follow = true, answering = true;
+  let loopScheduledTo = -Infinity;
+  /** Theka from the compositions library; its density follows how much the player is playing. */
+  let thekaLevel: 0 | 1 | 2 | 3 = 1;
+  let thekaScheduledTo = -Infinity;
+  let lastTempoApply = -Infinity;
+  const loopBtn = root.querySelector<HTMLButtonElement>("#loop")!;
+  const refreshLoopBtn = () => {
+    const st = looper.state;
+    loopBtn.textContent = st === "off" ? "Loop" : st === "armed" ? "Loop: from Sam" : st === "recording" ? "Loop: recording" : `Loop: ${looper.layerCount} layer${looper.layerCount === 1 ? "" : "s"} · clear`;
+    loopBtn.setAttribute("aria-pressed", String(st !== "off"));
+  };
+  loopBtn.onclick = () => {
+    if (looper.state === "playing" || looper.state === "recording") looper.clear();
+    else if (looper.state === "armed") looper.clear();
+    else { wake(); looper.arm(); }
+    refreshLoopBtn();
+  };
+  toggle("#follow", (v) => { follow = v; if (!v) tempo.reset(bpm); });
+  toggle("#answer", (v) => (answering = v));
+  const absPosAt = (t: number) => (t - start) / sixteenthDur(bpm);
+  /** Plays a recorded loop event (or an accompanist note) as backing, so the player's live strokes still win. */
+  const replay = (instrument: string, stroke: string, t: number, vel: number) => {
+    if (instrument === "tabla") playTabla(stroke, t, vel, "backing");
+    else if (instrument === "dhol") dhol(stroke === "bass" ? "bass" : "treble", t, vel, "backing");
+    else if (instrument === "manjira") manjira(t, vel);
+    else if (instrument === "melody") playPhrase(melody ?? "sitar", t, beatLen() / 2, "backing");
+  };
+  /** Every player note goes through here: loop recording, tempo following and the accompanist all listen. */
+  const onPlayerNote = (instrument: string, stroke: string, t: number, gestureT: number, vel: number, strokes: string[]) => {
+    if (!clockOn()) return;
+    looper.record(absPosAt(t), { instrument, stroke, vel });
+    refreshLoopBtn();
+    if (follow && !chart && looper.state === "off" && !theka) {
+      tempo.onHit(gestureT);
+      if (tempo.locked && gestureT - lastTempoApply > beatLen()) { setTempo(tempo.bpm); lastTempoApply = gestureT; }
+    }
+    if (answering) for (const r of accompanist.onPlayerHit({ t: gestureT, pos: ((absPosAt(t) % CYCLE16) + CYCLE16) % CYCLE16, strokes, vel })) react(r);
+  };
+  const react = (r: Reaction) => {
+    if (r.kind === "manjira") { manjira(r.at, 0.6); lastManjira = r.at; }
+    else if (r.kind === "melodyAnswer") { playPhrase(melody ?? "sitar", r.at, beatLen() / 2, "backing"); lastShehnai = r.at; }
+    else if (r.kind === "droneSwell") {
+      mixer.bus("drone").gain.setTargetAtTime(0.55 + r.level * 0.6, ctx.currentTime, 0.4);
+      thekaLevel = r.level > 0.75 ? 3 : r.level > 0.45 ? 2 : 1;
+    } else {
+      // The short tihai needs about 16 sixteenths of lead; if the next Sam is closer, land on the one after.
+      const lead = r.at - ctx.currentTime;
+      playTihaiTo(lead < 16 * sixteenthDur(bpm) ? r.at + CYCLE16 * sixteenthDur(bpm) : r.at);
+    }
+  };
   const thekaBtn = root.querySelector<HTMLButtonElement>("#theka")!;
   const paBtn = root.querySelector<HTMLButtonElement>("#playalong")!;
   toggle("#playalong", (on) => {
@@ -328,9 +419,9 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     theka = true; thekaBtn.setAttribute("aria-pressed", "true");
     wake();
     // Starts at the next section at least 2.5 s away; each target follows the theka at its place in the cycle.
-    const first = nextVibhagTime(ctx.currentTime + 2.5, start, BPM, TALA);
-    const firstBeat = posAt(first, start, BPM, TALA).beat;
-    chart = Array.from({ length: 16 * CHART_CYCLES }, (_, i) => ({ t: first + i * BEAT, zone: CHART_ZONES[(firstBeat + i) % 16]!, result: null }));
+    const first = nextVibhagTime(ctx.currentTime + 2.5, start, bpm, TALA);
+    const firstBeat = posAt(first, start, bpm, TALA).beat;
+    chart = Array.from({ length: 16 * CHART_CYCLES }, (_, i) => ({ t: first + i * beatLen(), zone: CHART_ZONES[(firstBeat + i) % 16]!, result: null }));
     streak = 0; bestStreak = 0; result = null;
   });
   const melodyBtn = root.querySelector<HTMLButtonElement>("#melody")!;
@@ -347,21 +438,38 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   let nextBeat = Infinity;
   setInterval(() => {
     if (!clockOn()) return;
-    const idle = ctx.currentTime - lastPlayed > IDLE_S && !theka && !melody && !chart && !drone;
+    const idle = ctx.currentTime - lastPlayed > IDLE_S && !theka && !melody && !chart && !drone && looper.state === "off";
     if (idle) { start = Infinity; nextBeat = Infinity; return; }
-    while (nextBeat < ctx.currentTime + 0.3) {
-      const t = nextBeat;
-      const { beat, cycle } = posAt(t, start, BPM, TALA);
-      if (theka) {
-        if (mode === "tabla") {
-          for (const s of bolToStrokes(THEKA[beat] ?? "-")) playTabla(s, t, beat === 0 ? 0.75 : 0.45, "backing");
-        } else {
-          dhol(beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", t, beat === 0 ? 0.8 : 0.5, "backing");
+    const horizon = ctx.currentTime + 0.3;
+    if (looper.state === "playing") {
+      const from = Math.max(loopScheduledTo, absPosAt(ctx.currentTime));
+      const to = absPosAt(horizon);
+      for (const e of looper.eventsBetween(from, to)) replay(e.instrument, e.stroke, start + e.abs * sixteenthDur(bpm), e.vel);
+      loopScheduledTo = to;
+    } else loopScheduledTo = -Infinity;
+    if (theka && mode === "tabla") {
+      const comp = thekaFor(thekaLevel);
+      const from = Math.max(thekaScheduledTo, absPosAt(ctx.currentTime));
+      const to = absPosAt(horizon);
+      for (let k = Math.floor(from / CYCLE16); k <= Math.floor(to / CYCLE16); k++) {
+        for (const h of comp.hits) {
+          const abs = k * CYCLE16 + h.at;
+          if (abs < from || abs >= to) continue;
+          const at = start + abs * sixteenthDur(bpm);
+          for (const st of h.strokes) playTabla(st, at, h.at === 0 ? 0.75 : h.accent ? 0.6 : 0.45, "backing");
         }
       }
-      if ((beat === 0 || beat === 8) && melody) { playPhrase(melody, t, BEAT, "backing"); lastShehnai = t; }
+      thekaScheduledTo = to;
+    } else thekaScheduledTo = -Infinity;
+    if (answering) for (const r of accompanist.tick(ctx.currentTime, nextSixteenthTime(ctx.currentTime, start, bpm), nextSamTime(ctx.currentTime, start, bpm, TALA))) react(r);
+    while (nextBeat < horizon) {
+      const t = nextBeat;
+      const { beat, cycle } = posAt(t, start, bpm, TALA);
+      if (beat === 0) { looper.onCycleStart(cycle); refreshLoopBtn(); }
+      if (theka && mode === "dhol") dhol(beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", t, beat === 0 ? 0.8 : 0.5, "backing");
+      if ((beat === 0 || beat === 8) && melody) { playPhrase(melody, t, beatLen(), "backing"); lastShehnai = t; }
       if (beat === 0 && cycle !== lastSamCycle) { lastSamCycle = cycle; setTimeout(() => (samFlash = performance.now()), Math.max(0, (t - ctx.currentTime) * 1000)); }
-      nextBeat += BEAT;
+      nextBeat += beatLen();
     }
   }, 50);
 
@@ -430,7 +538,6 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
   };
 
   let lastAnyHit = -1e9;
-  const D16 = sixteenthDur(BPM);
   /**
    * `at` is the audio-clock time the gesture actually happened (from the camera capture or pointer
    * timestamp). The first hit plays at once and becomes Sam. Later hits snap to the NEAREST sixteenth of
@@ -443,15 +550,17 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     lastAnyHit = performance.now();
     const when = (): number => {
       if (wake()) return now;
-      const grid = start + Math.round((gestureT - start) / D16) * D16;
+      const grid = start + Math.round((gestureT - start) / sixteenthDur(bpm)) * sixteenthDur(bpm);
       if (grid >= now) return grid;
-      return now - grid < 0.03 ? now : nextSixteenthTime(now, start, BPM);
+      return now - grid < 0.03 ? now : nextSixteenthTime(now, start, bpm);
     };
     // Manjira.
     if (Math.hypot(x - MANJIRA.x, y - MANJIRA.y) < MANJIRA.r) {
       if (now - lastManjira < 0.15) return;
       lastManjira = now;
-      manjira(when(), Math.min(1, vel));
+      const mt = when();
+      manjira(mt, Math.min(1, vel));
+      onPlayerNote("manjira", "ching", mt, gestureT, Math.min(1, vel), ["ching"]);
       pops.push({ x: MANJIRA.x, y: MANJIRA.y - 150, t0: performance.now(), text: "Ching", sub: "चिंग", color: CREAM });
       burst(MANJIRA.x, MANJIRA.y, 10, GOLD);
       return;
@@ -459,9 +568,10 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     // Shehnai.
     const sb = SHEHNAI_BOX;
     if (x > sb.x && x < sb.x + sb.w && y > sb.y && y < sb.y + sb.h) {
-      if (now - lastShehnai < BEAT * 4) return;
+      if (now - lastShehnai < beatLen() * 4) return;
       const t = when();
-      playPhrase(tapInst(), t, BEAT / 2, "player");
+      playPhrase(tapInst(), t, beatLen() / 2, "player");
+      onPlayerNote("melody", "phrase", t, gestureT, 0.7, ["phrase"]);
       lastShehnai = t;
       const inst = tapInst();
       pops.push({ x: sb.x + sb.w * 0.4, y: sb.y - 30, t0: performance.now(), text: inst[0]!.toUpperCase() + inst.slice(1), sub: MELODY_DEVA[inst], color: GOLD });
@@ -479,8 +589,15 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const t = chart ? now : snapped;
     const v = Math.min(1, Math.max(0.35, vel));
     judgeHit(z.id, gestureT);
-    if (mode === "tabla") playTabla(ZONE_STROKE[z.id] ?? "na", t, v, "player");
-    else dhol(z.id === "zone-dhol-bass" ? "bass" : "treble", t, v, "player");
+    if (mode === "tabla") {
+      const stroke = ZONE_STROKE[z.id] ?? "na";
+      playTabla(stroke, t, v, "player");
+      onPlayerNote("tabla", stroke, t, gestureT, v, [stroke]);
+    } else {
+      const head = z.id === "zone-dhol-bass" ? "bass" : "treble";
+      dhol(head, t, v, "player");
+      onPlayerNote("dhol", head, t, gestureT, v, [head === "bass" ? "ge" : "na"]);
+    }
     const info = ZONE_SOUND[z.id];
     const color = info?.color ?? GOLD;
     ripples.push({ p, zone: z.id, lx: l.x, ly: l.y, t0: performance.now(), color });
@@ -594,8 +711,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const ready = stream !== null && video.readyState >= 2;
 
     const live = clockOn();
-    const pos = live ? posAt(Math.max(ctx.currentTime, start), start, BPM, TALA) : { cycle: 0, beat: -1, sixteenth: 0 };
-    const beatPhase = live ? ((Math.max(ctx.currentTime, start) - start) / BEAT) % 1 : 0;
+    const pos = live ? posAt(Math.max(ctx.currentTime, start), start, bpm, TALA) : { cycle: 0, beat: -1, sixteenth: 0 };
+    const beatPhase = live ? ((Math.max(ctx.currentTime, start) - start) / beatLen()) % 1 : 0;
     const samK = Math.max(0, 1 - (now - samFlash) / 900);
 
     // 1. Pichwai backdrop.
@@ -664,7 +781,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     }
 
     // 6. Shehnai, glowing while it sings.
-    const shK = Math.max(0, 1 - (ctx.currentTime - lastShehnai) / (BEAT * 4.5));
+    const shK = Math.max(0, 1 - (ctx.currentTime - lastShehnai) / (beatLen() * 4.5));
     g.save(); g.shadowColor = GOLD; g.shadowBlur = 8 + shK * 50;
     drawPlaced(SHEHNAI, shK * 0.04); g.restore();
 
@@ -788,8 +905,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       else {
         const first = notes[0]!.t, toGo = first - ctx.currentTime;
         g.textAlign = "center";
-        if (toGo > 0 && toGo <= BEAT * 4) {
-          const c = Math.ceil(toGo / BEAT);
+        if (toGo > 0 && toGo <= beatLen() * 4) {
+          const c = Math.ceil(toGo / beatLen());
           g.font = "800 150px Georgia, serif"; g.lineWidth = 10; g.strokeStyle = "rgba(20,11,46,.8)";
           g.strokeText(String(c), W / 2, 960); g.fillStyle = GOLD; g.fillText(String(c), W / 2, 960);
         }
@@ -825,7 +942,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     g.font = live ? "700 50px Georgia, serif" : "700 34px Georgia, serif";
     g.fillText(!live ? "बजाइए · Play" : pos.beat === 0 ? "सम" : pos.beat === 8 ? "खाली" : String(pos.beat + 1), cx, cy + 10);
     g.font = "600 20px system-ui"; g.fillStyle = hexA(GOLD, 0.9);
-    g.fillText(`TEENTAAL · ${BPM} BPM`, cx, cy + 46);
+    g.fillText(`TEENTAAL · ${Math.round(bpm)} BPM`, cx, cy + 46);
 
     // 13. Title, hint and watermark.
     g.textAlign = "left"; g.fillStyle = GOLD; g.font = "700 44px Georgia, serif"; g.fillText("AirTaal", 48, 100);

@@ -31,12 +31,14 @@ const SLOW_INFER_MS = 1000 / 20;
 const SLOW_HOLD_MS = 2000;
 const FAST_INFER_MS = 30;
 const FAST_HOLD_MS = 5000;
+const MAX_FAST_HOLD_MS = 60_000;
 const MAX_CONSECUTIVE_FAILURES = 30;
 
 /**
  * Rolling fps (successful frames in the last second) plus the degrade and recover rules, judged on
  * inference time rather than callback rate so a slow camera with fast inference is not degraded.
  * Verdicts: "slow" when mean inference stays above 50 ms for 2 s, "fast" when it stays under 30 ms for 5 s.
+ * Anti-flap backoff: each "slow" that follows a "fast" doubles the fast hold (5, 10, 20, 40, 60 s cap).
  */
 export class FpsGovernor {
   private stamps: number[] = [];
@@ -44,6 +46,8 @@ export class FpsGovernor {
   private judgeFrom: number | undefined;
   private slowSince: number | undefined;
   private fastSince: number | undefined;
+  private fastHoldMs = FAST_HOLD_MS;
+  private lastVerdict: GovernorVerdict | undefined;
 
   get fps(): number {
     return this.stamps.length;
@@ -61,12 +65,17 @@ export class FpsGovernor {
     if (mean > SLOW_INFER_MS) {
       this.fastSince = undefined;
       this.slowSince ??= now;
-      return now - this.slowSince >= SLOW_HOLD_MS ? "slow" : null;
+      if (now - this.slowSince < SLOW_HOLD_MS) return null;
+      if (this.lastVerdict === "fast") this.fastHoldMs = Math.min(this.fastHoldMs * 2, MAX_FAST_HOLD_MS);
+      this.lastVerdict = "slow";
+      return "slow";
     }
     this.slowSince = undefined;
     if (mean < FAST_INFER_MS) {
       this.fastSince ??= now;
-      return now - this.fastSince >= FAST_HOLD_MS ? "fast" : null;
+      if (now - this.fastSince < this.fastHoldMs) return null;
+      this.lastVerdict = "fast";
+      return "fast";
     }
     this.fastSince = undefined;
     return null;
@@ -82,6 +91,8 @@ export class FpsGovernor {
 
   reset(): void {
     this.stamps = [];
+    this.fastHoldMs = FAST_HOLD_MS;
+    this.lastVerdict = undefined;
     this.resetJudgement();
   }
 }

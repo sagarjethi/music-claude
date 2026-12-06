@@ -54,6 +54,40 @@ describe("FpsGovernor", () => {
     expect(feed(g, 5900, 6200, 30, 20)).toContain("fast");
   });
 
+  it("backs off recovery after each flap: 5 s, then 10 s, doubling up to a 60 s cap", () => {
+    const g = new FpsGovernor();
+    let t = 0;
+    /** Feeds 30 fps at `inferMs` until `want` is reported; returns how long it took. Resets judgement like the tracker. */
+    const until = (want: GovernorVerdict, inferMs: number) => {
+      const from = t;
+      while (g.tick(t, inferMs) !== want) {
+        t += 1000 / 30;
+        if (t - from > 120_000) throw new Error(`no ${want}`);
+      }
+      g.resetJudgement();
+      t += 1000 / 30;
+      return t - from;
+    };
+    const holds: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      holds.push(until("fast", 20) - 1000); // minus the 1 s warm-up window
+      until("slow", 70);
+    }
+    const expected = [5000, 10000, 20000, 40000, 60000, 60000, 60000];
+    holds.forEach((h, i) => expect(Math.abs(h - expected[i]!)).toBeLessThan(70));
+  });
+
+  it("does not back off again for repeated slow verdicts, and reset() clears the backoff", () => {
+    const g = new FpsGovernor();
+    feed(g, 0, 6100, 30, 20); // fast
+    feed(g, 6100, 12000, 30, 70); // slow, reported repeatedly
+    g.resetJudgement();
+    expect(feed(g, 12000, 22900, 30, 20)).not.toContain("fast");
+    expect(feed(g, 22900, 23200, 30, 20)).toContain("fast"); // 10 s hold, not 20 s or more
+    g.reset();
+    expect(feed(g, 30000, 36100, 30, 20)).toContain("fast"); // back to 5 s
+  });
+
   it("judges afresh after resetJudgement, keeping the fps reading", () => {
     const g = new FpsGovernor();
     feed(g, 0, 3500, 30, 70);

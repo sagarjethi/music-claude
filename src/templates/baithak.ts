@@ -32,8 +32,25 @@ const BAYA_ZONES: Zone[] = [
   },
 ];
 
-/** Dayan head width in shoulder widths; the baya keeps the art's size ratio to it. */
-const DAYAN_SCALE = 0.8;
+// Placement derived from docs/design/visual-design.md (section 5, Placement) and its mockup, for the reference
+// player in stage pixels: shoulders (446, 800)-(634, 800), so a shoulder width of 188; hips (482, 1090) and
+// (598, 1090). The mockup draws the tabla pair art at translate(117 1000) scale(0.92), which puts the heads at
+// (341, 1151) and (767, 1153) as the Placement table says. Offsets are head centre minus hip, and scales are the
+// head width in pixels, both in shoulder widths.
+const REF_SHOULDER_W = 634 - 446;
+const REF_HIP_Y = 1090;
+const REF_HIP_L_X = 482;
+const REF_HIP_R_X = 598;
+const ART_X = 117;
+const ART_Y = 1000;
+const ART_SCALE = 0.92;
+/** Head centre of a drum in reference stage pixels, from its group translate plus data-origin. */
+const refHead = (tx: number, ty: number, ox: number, oy: number) => ({
+  x: ART_X + ART_SCALE * (tx + ox),
+  y: ART_Y + ART_SCALE * (ty + oy),
+});
+const BAYA_HEAD = refHead(24, 40, 220, 124);
+const DAYAN_HEAD = refHead(516, 56, 190, 110);
 
 const THEKA: Bol[][] = [
   ["Dha", "Dhin", "Dhin", "Dha"],
@@ -46,8 +63,9 @@ const THEKA: Bol[][] = [
 const SPARSE: Bol[][] = THEKA.map((v) => v.map((bol, i) => (i === 0 ? bol : "-")));
 
 /** Theka with a Tirakita fill leading back to Sam on the last vibhag. */
-const FILL_1: Bol[][] = [...THEKA.slice(0, 3), ["Ta", "Dhin", "Tirakita", "Dha"]];
-const FILL_2: Bol[][] = [...THEKA.slice(0, 3), ["Tirakita", "Dhin", "Tirakita", "Dha"]];
+const LEVEL2: Bol[][] = [...THEKA.slice(0, 3), ["Ta", "Dhin", "Tirakita", "Dha"]];
+/** Two Tirakita fills on the last vibhag. */
+const LEVEL3: Bol[][] = [...THEKA.slice(0, 3), ["Tirakita", "Dhin", "Tirakita", "Dha"]];
 
 export const BAITHAK: Template = {
   id: "baithak",
@@ -61,8 +79,9 @@ export const BAITHAK: Template = {
       id: "baya",
       art: "tabla-pair#baya",
       anchor: "leftHip",
-      offset: { x: -0.35, y: 0.25 },
-      scale: DAYAN_SCALE * (BAYA_W / DAYAN_W),
+      offset: { x: (BAYA_HEAD.x - REF_HIP_L_X) / REF_SHOULDER_W, y: (BAYA_HEAD.y - REF_HIP_Y) / REF_SHOULDER_W },
+      scale: (ART_SCALE * BAYA_W) / REF_SHOULDER_W,
+      artUnit: BAYA_W,
       zones: BAYA_ZONES,
       voice: "tabla",
       playable: true,
@@ -71,15 +90,17 @@ export const BAITHAK: Template = {
       id: "dayan",
       art: "tabla-pair#dayan",
       anchor: "rightHip",
-      offset: { x: 0.35, y: 0.25 },
-      scale: DAYAN_SCALE,
+      offset: { x: (DAYAN_HEAD.x - REF_HIP_R_X) / REF_SHOULDER_W, y: (DAYAN_HEAD.y - REF_HIP_Y) / REF_SHOULDER_W },
+      scale: (ART_SCALE * DAYAN_W) / REF_SHOULDER_W,
+      artUnit: DAYAN_W,
       zones: DAYAN_ZONES,
       voice: "tabla",
       playable: true,
     },
   ],
+  // Known gap: no melody layer until a sitar voice exists (Tasks 12-13).
   layers: { rhythm: "tabla", drone: "tanpura", melody: [] },
-  patterns: { 0: SPARSE, 1: THEKA, 2: FILL_1, 3: FILL_2 },
+  patterns: { 0: SPARSE, 1: THEKA, 2: LEVEL2, 3: LEVEL3 },
   charts: [],
   visual: "baithak",
 };

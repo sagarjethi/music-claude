@@ -26,6 +26,8 @@ export interface InstrumentPlacement {
   offset: Vec2;
   /** Size of one instrument-local unit (the head width) in shoulder widths. */
   scale: number;
+  /** Art pixels (SVG user units) per instrument-local unit, so the renderer draws the art at layout scale / artUnit. */
+  artUnit: number;
   zones: Zone[];
   voice: string;
   playable: boolean;
@@ -54,6 +56,7 @@ export interface Template {
   bpm: number;
   keyHz: number;
   instruments: InstrumentPlacement[];
+  /** Voice ids for the accompaniment layers. */
   layers: { rhythm: string; drone: string; melody: string[] };
   /**
    * Accompaniment by level (0 sparse .. 3 dense): one cycle of vibhags, one bol per beat.

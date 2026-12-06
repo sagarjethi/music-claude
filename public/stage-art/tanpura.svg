@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 900" width="240" height="900">
+  <title>AirTaal tanpura - the drone</title>
+  <desc>Not struck. Strings #tanpura-string-1..4 are separate paths so the renderer can displace them while the drone sounds.</desc>
+  <defs>
+    <radialGradient id="tp-gourd" cx=".38" cy=".35" r=".8"><stop offset="0" stop-color="#F0A45A"/><stop offset=".5" stop-color="#B55A1E"/><stop offset="1" stop-color="#4A1C08"/></radialGradient>
+    <radialGradient id="tp-face" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#FFE2A8"/><stop offset="1" stop-color="#C98A3A"/></radialGradient>
+    <linearGradient id="tp-neck" x1="0" x2="1"><stop offset="0" stop-color="#3A1608"/><stop offset=".4" stop-color="#A14E1E"/><stop offset="1" stop-color="#3A1608"/></linearGradient>
+  </defs>
+  <g id="tanpura">
+    <g id="tanpura-keyline" fill="#F2B544" stroke="#F2B544" stroke-width="12" stroke-linejoin="round">
+      <ellipse cx="120" cy="748" rx="108" ry="122"/><path d="M96,60H144L150,660H90Z"/>
+    </g>
+    <g id="tanpura-pegs" fill="#5A2410" stroke="#140B2E" stroke-width="3.5">
+      <rect x="52" y="96" width="52" height="16" rx="8"/><rect x="136" y="96" width="52" height="16" rx="8"/>
+      <rect x="52" y="150" width="52" height="16" rx="8"/><rect x="136" y="150" width="52" height="16" rx="8"/>
+    </g>
+    <path id="tanpura-neck" d="M96,60Q120,36 144,60L150,660H90Z" fill="url(#tp-neck)" stroke="#140B2E" stroke-width="4" stroke-linejoin="round"/>
+    <ellipse id="tanpura-gourd" cx="120" cy="748" rx="108" ry="122" fill="url(#tp-gourd)" stroke="#140B2E" stroke-width="4"/>
+    <ellipse id="tanpura-face" cx="120" cy="742" rx="82" ry="96" fill="url(#tp-face)" stroke="#140B2E" stroke-width="3"/>
+    <path d="M90,640Q120,612 150,640L146,668Q120,650 94,668Z" fill="#F2B544" stroke="#140B2E" stroke-width="3"/>
+    <g fill="none" stroke="#140B2E" stroke-width="2" opacity=".55"><ellipse cx="120" cy="742" rx="66" ry="78"/><path d="M120,690c-18,20 -18,40 0,56c18,-16 18,-36 0,-56"/></g>
+    <rect id="tanpura-bridge" x="88" y="738" width="64" height="14" rx="4" fill="#F7EBD3" stroke="#140B2E" stroke-width="3"/>
+    <g id="tanpura-strings" fill="none" stroke="#FFF3C4" stroke-width="2.2"><path id="tanpura-string-1" d="M108,92L102,742"/><path id="tanpura-string-2" d="M116,92L114,742"/><path id="tanpura-string-3" d="M124,92L126,742"/><path id="tanpura-string-4" d="M132,92L138,742"/></g>
+  </g>
+</svg>

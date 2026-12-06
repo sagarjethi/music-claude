@@ -1,0 +1,41 @@
+/**
+ * Opens the share sheet with the clip, or downloads it when the browser cannot share files or refuses to.
+ * "cancelled" means the user closed the share sheet, so nothing was saved.
+ * Call it directly from a click: sharing needs the user gesture. The file extension follows the clip's type.
+ */
+export async function shareOrDownload(
+  blob: Blob,
+  name: string,
+  text: string,
+): Promise<"shared" | "downloaded" | "cancelled"> {
+  const type = blob.type.startsWith("video/mp4") ? "video/mp4" : "video/webm";
+  const fileName = `${name.replace(/\.(mp4|webm)$/i, "")}.${type === "video/mp4" ? "mp4" : "webm"}`;
+  const files = [new File([blob], fileName, { type })];
+  // Missing in some browsers, whatever the DOM types say.
+  const nav: Partial<Pick<Navigator, "share" | "canShare">> = navigator;
+  if (nav.share && nav.canShare?.({ files })) {
+    try {
+      await navigator.share({ files, text });
+      return "shared";
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      // Any other failure, such as NotAllowedError, must not cost the user the clip.
+    }
+  }
+  download(files[0]!, fileName);
+  return "downloaded";
+}
+
+/** Browsers read the URL after the click returns, so it stays valid for a while. */
+const REVOKE_AFTER_MS = 60_000;
+
+function download(file: File, fileName: string): void {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
+}

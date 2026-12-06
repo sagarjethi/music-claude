@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 220" width="540" height="220">
+  <title>AirTaal shehnai - the wedding melody</title>
+  <desc>Not struck. #shehnai-bell glows while the melody layer plays; sound ribbons are emitted from data-emit on the bell.</desc>
+  <defs>
+    <linearGradient id="sh-wood" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#2A0F06"/><stop offset=".3" stop-color="#8E3F18"/><stop offset="1" stop-color="#2A0F06"/></linearGradient>
+    <linearGradient id="sh-brass" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8A5A00"/><stop offset=".3" stop-color="#FFE08A"/><stop offset=".6" stop-color="#E2A32A"/><stop offset="1" stop-color="#7A4E00"/></linearGradient>
+  </defs>
+  <g id="shehnai">
+    <g id="shehnai-keyline" fill="#F2B544" stroke="#F2B544" stroke-width="12" stroke-linejoin="round"><path d="M40,90L390,76V134L40,112Z"/><path d="M386,70C440,60 480,40 510,14V206C480,176 440,152 386,140Z"/></g>
+    <path id="shehnai-reed" d="M8,96L44,92V110L8,106Z" fill="#F7EBD3" stroke="#140B2E" stroke-width="3" stroke-linejoin="round"/>
+    <path id="shehnai-body" d="M40,90L390,76V134L40,112Z" fill="url(#sh-wood)" stroke="#140B2E" stroke-width="4" stroke-linejoin="round"/>
+    <g fill="#F2B544" stroke="#140B2E" stroke-width="2.5"><rect x="64" y="87" width="12" height="27"/><rect x="366" y="75" width="14" height="61"/></g>
+    <g id="shehnai-holes" fill="#140B2E"><circle cx="110" cy="100.0" r="6.5"/><circle cx="146" cy="98.9" r="6.5"/><circle cx="182" cy="97.8" r="6.5"/><circle cx="218" cy="96.7" r="6.5"/><circle cx="254" cy="95.6" r="6.5"/><circle cx="290" cy="94.5" r="6.5"/><circle cx="326" cy="93.4" r="6.5"/></g>
+    <path id="shehnai-bell" data-emit="512 110" d="M386,70C440,60 480,40 510,14V206C480,176 440,152 386,140Z" fill="url(#sh-brass)" stroke="#140B2E" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M420,66V146M454,52V164M486,34V184" stroke="#140B2E" stroke-width="2.5" opacity=".6"/>
+    <path d="M70,114q-6,40 14,62" fill="none" stroke="#D81B72" stroke-width="5" stroke-linecap="round"/><circle cx="86" cy="182" r="11" fill="#D81B72" stroke="#140B2E" stroke-width="3"/>
+  </g>
+</svg>

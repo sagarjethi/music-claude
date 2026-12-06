@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-70 -420 140 430" width="140" height="430">
+  <title>AirTaal Madhubani peacock feather - instanced into the Baraat fan</title>
+  <desc>Origin at the quill base (0,0), tip at (0,-400). The fan is built by instancing this group around the player's hip centre.</desc>
+  <g id="peacock-feather">
+    <path d="M0,0L0,-300" stroke="#140B2E" stroke-width="5" fill="none"/>
+    <g fill="none" stroke="#1E7A46" stroke-width="3" stroke-linecap="round"><path d="M0,-60l-30,-34M0,-60l30,-34M0,-110l-36,-36M0,-110l36,-36M0,-160l-42,-38M0,-160l42,-38M0,-210l-46,-38M0,-210l46,-38"/></g>
+    <path d="M0,-240C-64,-280 -62,-372 0,-404C62,-372 64,-280 0,-240Z" fill="#2BB673" stroke="#140B2E" stroke-width="4"/>
+    <path d="M0,-254C-48,-288 -46,-362 0,-388C46,-362 48,-288 0,-254Z" fill="#FFC21A" stroke="#140B2E" stroke-width="2.5"/>
+    <path d="M0,-272C-32,-298 -30,-350 0,-368C30,-350 32,-298 0,-272Z" fill="#1565C0" stroke="#140B2E" stroke-width="2.5"/>
+    <path d="M0,-292C-14,-306 -13,-336 0,-346C13,-336 14,-306 0,-292Z" fill="#D2391E" stroke="#140B2E" stroke-width="2.5"/>
+  </g>
+</svg>

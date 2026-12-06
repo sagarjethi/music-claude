@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-120 -60 240 120" width="240" height="120">
+  <title>AirTaal Madhubani fish - one matra of the Baraat tala ring</title>
+  <desc>Double outline (the inner echo line) and kachni line-fill scales, after Mithila kohbar painting. Origin at the centre, swimming toward +x.</desc>
+  <g id="madhubani-fish"><path d="M-62,0L-100,-30Q-88,0 -100,30Z" fill="#F2B544" stroke="#140B2E" stroke-width="4" stroke-linejoin="round"/><path d="M-70,0C-40,-44 50,-44 92,0C50,44 -40,44 -70,0Z" fill="#D2391E" stroke="#140B2E" stroke-width="4" stroke-linejoin="round"/><path d="M-58,0C-34,-32 44,-33 80,0C44,33 -34,32 -58,0Z" fill="none" stroke="#140B2E" stroke-width="2"/><g fill="none" stroke="#140B2E" stroke-width="2"><path d="M-30,-22q12,22 0,44" /><path d="M-10,-27q12,27 0,54" /><path d="M10,-27q12,27 0,54" /><path d="M30,-22q12,22 0,44" /><path d="M48,-15q12,15 0,30" /></g><path d="M-10,-33q14,-22 34,-14q-8,10 -8,16M-6,33q12,18 28,12q-6,-8 -6,-14" fill="#F2B544" stroke="#140B2E" stroke-width="3" stroke-linejoin="round"/><circle cx="66" cy="-6" r="9" fill="#F7EBD3" stroke="#140B2E" stroke-width="3"/><circle cx="68" cy="-6" r="3.5" fill="#140B2E"/></g>
+</svg>

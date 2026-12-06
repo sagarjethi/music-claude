@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { GestureEngine } from "../../src/gestures/detectors";
 import type { Intent } from "../../src/gestures/intents";
 import type { BodyFrame, Vec2 } from "../../src/tracking/bodyFrame";
+import { glitchyRest, phases, rhythmY, rng, slowLowering, strikeY, strikesIn, wristSignal } from "./strikeSignals";
 
 const FPS = 30;
 
@@ -308,11 +309,6 @@ describe("GestureEngine idle", () => {
 });
 
 describe("GestureEngine review fixes", () => {
-  const rng = (seed: number) => () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-
   it.each([
     [0.1, 1],
     [0.15, 1],
@@ -422,6 +418,10 @@ describe("GestureEngine strike frame-rate independence", () => {
     expect(registered(15, 0.2, 100)).toBe(10);
   });
 
+  it("registers a strike that starts with a slow step (0.15 in 150 ms) at every phase at 30 fps", () => {
+    expect(registered(30, 0.15, 150)).toBe(10);
+  });
+
   it("stamps the strike with the end frame's time, confirmed on the following frame", () => {
     const step = 1000 / FPS;
     const frames = seq(0, 2000, (ms) => {
@@ -454,65 +454,111 @@ describe("GestureEngine strike frame-rate independence", () => {
 });
 
 describe("GestureEngine strike robustness", () => {
-  const rng = (seed: number) => () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-  const count = (frames: BodyFrame[]) => ofType(run(frames), "strike").length;
+  const sum = (v: number[]) => v.reduce((a, b) => a + b, 0);
 
-  /** `n` strikes: cosine down `travel` in `down` ms, cosine back up in `up` ms, starting at 500 ms. */
-  const rhythm = (fps: number, n: number, down: number, up: number, travel: number) => {
-    const period = down + up;
-    return seq(0, 500 + n * period + 500, (ms) => {
-      const t = ms - 500;
-      let u = 0;
-      if (t > 0 && t < n * period) {
-        const m = t % period;
-        u = m < down ? (1 - Math.cos((Math.PI * m) / down)) / 2 : (1 + Math.cos((Math.PI * (m - down)) / up)) / 2;
-      }
-      return { r: { x: 0.66, y: 0.35 + travel * u } };
-    }, fps);
-  };
+  // Acceptance floors (controller ruling, fix round 4). Every rate is swept over the sampling phase, because a
+  // rhythm that lines up with the frames at one phase can fall between them at another.
+  describe("5 per second rhythm (0.2 down in 100 ms, up in 100 ms), 15 strokes at each sampling phase", () => {
+    const perPhase = (fps: number, count = 20) =>
+      phases(count).map((p) => {
+        const start = 500 + (p * 1000) / fps;
+        return strikesIn(wristSignal(fps, start + 15 * 200 + 800, rhythmY(0.2, 100, 100, start, start + 15 * 200))).length;
+      });
 
-  it("registers rhythmic strikes at 5 per second (0.2 down in 100 ms, up in 100 ms)", () => {
-    expect(count(rhythm(30, 15, 100, 100, 0.2))).toBeGreaterThanOrEqual(14);
-    expect(count(rhythm(20, 12, 100, 100, 0.2))).toBeGreaterThanOrEqual(11);
+    it.each([
+      [30, 295],
+      [24, 240],
+      [20, 180],
+    ])("registers at %i fps at least %i of 300 strokes over 20 phases, and never more than one per stroke", (fps, floor) => {
+      const hits = perPhase(fps);
+      expect(sum(hits)).toBeGreaterThanOrEqual(floor);
+      expect(Math.max(...hits)).toBeLessThanOrEqual(15);
+    });
+
+    it("locks on at every one of 100 phases at 20 fps: only the first strokes are missed", () => {
+      expect(Math.min(...perPhase(20, 100))).toBeGreaterThanOrEqual(12);
+    });
   });
 
-  /** 20 s of both wrists at rest with uniform jitter and a fraction of frames glitched by +/- `glitch`. */
-  const glitchy = (fps: number, seed: number, jitter: number, p: number, glitch: number) => {
-    const rand = rng(seed * 7919);
-    const noisy = (q: Vec2): Vec2 => {
-      const g = rand() < p ? (rand() < 0.5 ? -glitch : glitch) : 0;
-      return { x: q.x + (rand() * 2 - 1) * jitter, y: q.y + (rand() * 2 - 1) * jitter + g };
+  describe("rhythm with the wrist lost for 600 ms (2000-2600 ms), at 10 sampling phases", () => {
+    /** Strikes for a rhythm running from about 500 ms to 6500 ms, and the times its strokes land after the gap. */
+    const withDropout = (fps: number, down: number, up: number, phase: number) => {
+      const start = 500 - (phase * 1000) / fps;
+      const y = rhythmY(0.2, down, up, start, start + 6000);
+      const strikes = strikesIn(wristSignal(fps, 7000, (t) => (t >= 2000 && t < 2600 ? undefined : y(t))));
+      const landings: number[] = [];
+      for (let t = start + down; t < start + 6000; t += down + up) if (t >= 2600) landings.push(t);
+      return { strikes, landings };
     };
-    return seq(0, 20000, () => ({ l: noisy(L_REST), r: noisy(R_REST) }), fps);
-  };
 
-  it.each([30, 20, 15])("emits no strikes for 2 percent +/-0.08 glitches over 20 seeds at %i fps", (fps) => {
-    let total = 0;
-    for (let seed = 1; seed <= 20; seed++) total += count(glitchy(fps, seed, 0.01, 0.02, 0.08));
-    expect(total).toBe(0);
+    it("picks a 5 per second rhythm up again within two strokes at 30 fps and then keeps it", () => {
+      for (const phase of phases(10)) {
+        const { strikes, landings } = withDropout(30, 100, 100, phase);
+        const firstAfter = strikes.find((s) => s.t >= 2600)!;
+        // The first stroke after the gap may already be on its way down when the wrist comes back.
+        expect(firstAfter.t).toBeLessThan(landings[1]! + 50);
+        expect(strikes.filter((s) => s.t >= 3000 && s.t < 6000)).toHaveLength(15);
+      }
+    });
+
+    it("registers at least three quarters of a 4 per second rhythm (down 100 ms, up 150 ms) after the gap at 24 fps", () => {
+      const late = phases(10).map((phase) => withDropout(24, 100, 150, phase).strikes.filter((s) => s.t >= 3000 && s.t < 6000).length);
+      // 12 strokes land between 3 s and 6 s at each phase.
+      expect(sum(late)).toBeGreaterThanOrEqual(90);
+      expect(Math.max(...late)).toBeLessThanOrEqual(12);
+    });
   });
 
-  it("emits at most one strike for 5% +/-0.10 glitches over 10 seeds", () => {
+  describe("phantom budgets (20 s of both wrists at rest, +/-0.01 jitter, glitched frames)", () => {
+    const phantoms = (fps: number, seeds: number, p: number, glitch: number) => {
+      let total = 0;
+      for (let seed = 1; seed <= seeds; seed++) total += strikesIn(glitchyRest(fps, 20000, seed, 0.01, p, glitch)).length;
+      return total;
+    };
+
+    it.each([30, 20, 15])("emits no strikes for 2 percent +/-0.08 glitches over 100 seeds at %i fps", (fps) => {
+      expect(phantoms(fps, 100, 0.02, 0.08)).toBe(0);
+    });
+
+    it("emits at most one strike per 10 seeds for 5 percent +/-0.10 glitches over 100 seeds at 30 fps", () => {
+      expect(phantoms(30, 100, 0.05, 0.1)).toBeLessThanOrEqual(10);
+    });
+  });
+
+  it.each(["linear", "cosine"] as const)("emits at most one strike in 50 slow %s 0.3 lowerings over 1 s with +/-0.03 jitter", (shape) => {
     let total = 0;
-    for (let seed = 1; seed <= 10; seed++) total += count(glitchy(30, seed, 0.01, 0.05, 0.1));
+    for (let seed = 1; seed <= 50; seed++) total += strikesIn(slowLowering(30, seed, shape, 0.3, 1000, 0.03)).length;
     expect(total).toBeLessThanOrEqual(1);
   });
 
-  it.each(["linear", "cosine"])("emits no strikes for a slow %s 0.3 lowering over 1 s with +/-0.03 jitter (20 runs)", (shape) => {
-    let total = 0;
-    for (let seed = 1; seed <= 20; seed++) {
-      const rand = rng(seed * 31);
-      const frames = seq(0, 3000, (ms) => {
-        const v = Math.min(1, Math.max(0, (ms - 500) / 1000));
-        const u = shape === "linear" ? v : (1 - Math.cos(Math.PI * v)) / 2;
-        return { r: { x: 0.66, y: 0.35 + 0.3 * u + (rand() * 2 - 1) * 0.03 } };
+  it("ends the strike where the hand slows down, even if it keeps sinking", () => {
+    // 0.2 in 100 ms from 500 ms, then another 0.1 over the next 500 ms.
+    const strikes = strikesIn(wristSignal(30, 2000, (t) => strikeY(0.2, 100, 500)(t) + 0.1 * Math.min(1, Math.max(0, (t - 600) / 500))));
+    expect(strikes).toHaveLength(1);
+    expect(strikes[0]!.t).toBeCloseTo(600, 6);
+  });
+
+  it("does not take two outliers in a row for a rhythm", () => {
+    // Two-frame +0.12 outliers 200 ms apart look like two strokes of a 20 fps rhythm; it takes a third to be one.
+    const outliers = (count: number) =>
+      wristSignal(30, 3000, (t) => {
+        const k = Math.round(t / (1000 / 30)) - 30;
+        return 0.46 + (k >= 0 && k < 6 * count && k % 6 < 2 ? 0.12 : 0);
       });
-      total += count(frames);
-    }
-    expect(total).toBe(0);
+    expect(strikesIn(outliers(1))).toHaveLength(0);
+    expect(strikesIn(outliers(2))).toHaveLength(0);
+    expect(strikesIn(outliers(3))).toHaveLength(1);
+  });
+
+  it("seeds the test generator so that neighbouring seeds give unrelated streams", () => {
+    const firsts = Array.from({ length: 1000 }, (_, seed) => rng(seed)());
+    const mean = sum(firsts) / firsts.length;
+    const steps = firsts.slice(1).map((v, i) => Math.abs(v - firsts[i]!));
+    // Uniform and independent: mean 1/2, mean distance between neighbours 1/3.
+    expect(mean).toBeGreaterThan(0.45);
+    expect(mean).toBeLessThan(0.55);
+    expect(sum(steps) / steps.length).toBeGreaterThan(0.3);
+    expect(new Set(firsts).size).toBe(1000);
   });
 
   it("emits a strike whose wrist is lost as soon as the hand arrives, stamped with the last frame that had it", () => {
@@ -575,5 +621,12 @@ describe("GestureEngine strike robustness", () => {
     const endT = ofType(run(teleport(Infinity, DOWN)), "strike")[0]!.t;
     expect(ofType(run(teleport(endT + 1, TOP)), "strike")).toHaveLength(0);
     expect(ofType(run(teleport(endT + 1, DOWN)), "strike").map((s) => s.t)).toEqual([endT]);
+  });
+
+  it("emits a one-frame descent whose wrist then stays lost: a fast strike blurs at the bottom", () => {
+    const frames = seq(0, 2000, (ms) => (ms < 1000 ? { r: { x: 0.66, y: 0.35 } } : ms < 1030 ? { r: { x: 0.66, y: 0.6 } } : { r: undefined }));
+    const strikes = ofType(run(frames), "strike");
+    expect(strikes).toHaveLength(1);
+    expect(strikes[0]!.t).toBeCloseTo(1000, 6);
   });
 });

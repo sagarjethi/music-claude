@@ -3,7 +3,10 @@
  * per second and durations are milliseconds (BodyFrame.t is in ms).
  */
 export interface GestureConfig {
-  /** One-euro filter applied to every tracked point before detection. */
+  /**
+   * One-euro filter applied to every tracked point before the detectors that read positions (intensity, spread, nod,
+   * tilt). Strikes read the raw wrist: see HandStrikes in detectors.ts.
+   */
   filterMinCutoff: number;
   filterBeta: number;
   filterDCutoff: number;
@@ -11,40 +14,37 @@ export interface GestureConfig {
    * Reference pixels per screen unit the filter works in: points are multiplied by this before filtering and
    * divided after, so minCutoff/beta/dCutoff are in reference-pixel units while every detection threshold stays
    * in normalized screen units. One-euro's beta is tuned for pixel speeds; applied directly to 0-1 coordinates,
-   * beta 0.02 barely raises the 1 Hz cutoff and a real strike (raw peak ~3.5/s) is smoothed to ~1.1/s, below
-   * the strike threshold, with ~150 ms of lag. At 1000 the same strike peaks at ~2.75/s. Controller ruling.
+   * beta 0.02 barely raises the 1 Hz cutoff and fast motion lags by ~150 ms. Controller ruling.
    */
   filterUnitsPerScreen: number;
 
   /**
-   * Minimum filtered downward wrist speed (screen heights/s) that arms a strike. 1.4 rather than the original 1.6:
-   * at 15-20 fps the samples can miss the peak (a 0.15-in-100 ms strike reads 1.5/s at 20 fps), and the
-   * median-anchored travel check and the confirmation reject outliers instead. Controller ruling.
+   * Minimum raw frame-to-frame downward wrist speed (screen heights/s) that starts a strike. 1.4 rather than the
+   * original 1.6: at 15-20 fps the samples can miss the peak (a 0.15-in-100 ms strike reads 1.5/s at 20 fps).
+   * Controller ruling.
    */
   strikeMinSpeed: number;
   /**
-   * Downward travel (screen heights) from where the descent began (the highest 5-sample median of raw y within
-   * strikeStartWindowMs before arming) to the raw wrist on the end frame. 0.08 rather than 0.06:
-   * +/-0.03 tracking jitter alone spans 0.06, and every genuine strike tested travels 0.15 or more. The short window
-   * keeps a slow lowering's own drift out of the travel.
+   * Downward travel (screen heights) that the frames backing the top of a strike must have above its end frame.
+   * 0.08 rather than 0.06: +/-0.03 tracking jitter alone spans 0.06, and every genuine strike tested travels 0.15 or
+   * more. Half of it is how far below the top a frame must be to count as down.
    */
   strikeMinTravel: number;
-  strikeStartWindowMs: number;
-  /** Travel excludes the downward drift the 5-sample median already had over this long before the descent began. */
-  strikeDriftWindowMs: number;
   /**
-   * A descent where one raw frame-to-frame jump carries at least strikeJumpRatio of it is confirmed on the next frame
-   * with a wrist, and dropped if the raw wrist is back within strikeSnapBackTolerance of where it began.
+   * How far back the wrist's own downward drift is measured before a strike. Travel beyond that drift is what
+   * counts, so a slow lowering plus jitter is not a strike.
    */
-  strikeJumpRatio: number;
-  strikeSnapBackTolerance: number;
-  /** A strike whose wrist is missing after its end frame is emitted once this long has passed. */
+  strikeDriftWindowMs: number;
+  /** A wrist missing for this long is lost: a strike in progress is emitted and the history is cleared. */
   strikeConfirmMs: number;
-  /** Within this long after a strike, the next descent starts at the raw local high rather than the median one. */
+  /**
+   * Longest gap between strokes of one rhythm. After two strokes this close together, the next needs two frames of
+   * evidence at its top and bottom rather than three.
+   */
   strikeRhythmMs: number;
-  /** The strike fires when downward speed falls below this fraction of its peak. */
+  /** The strike ends when the downward speed falls below this fraction of its peak. */
   strikeEndRatio: number;
-  /** Peak speed that maps to strength 1. */
+  /** Peak raw frame-to-frame speed that maps to strength 1. */
   strikeFullSpeed: number;
   /** Hand openness above which a strike is an open-hand strike. */
   strikeOpenMin: number;
@@ -93,11 +93,8 @@ export const DEFAULT_GESTURE_CONFIG: GestureConfig = {
 
   strikeMinSpeed: 1.4,
   strikeMinTravel: 0.08,
-  strikeStartWindowMs: 60,
   strikeDriftWindowMs: 300,
   strikeConfirmMs: 60,
-  strikeJumpRatio: 0.7,
-  strikeSnapBackTolerance: 0.02,
   strikeRhythmMs: 500,
   strikeEndRatio: 0.3,
   strikeFullSpeed: 4,

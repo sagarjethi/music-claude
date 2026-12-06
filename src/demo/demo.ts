@@ -6,7 +6,7 @@ import { createTanpuraVoice, type TanpuraVoice } from "../instruments/synth/tanp
 import { bolToStrokes, type Bol } from "../instruments/bols";
 import { loadArt, zoneAt, type Art } from "./art";
 import { BHUPALI, nextPhrase, playDhol, playManjira, playShehnaiPhrase } from "./voices";
-import { loadSamples, playSample } from "./samples";
+import { loadSamples, SamplePlayer, type Source } from "./samples";
 import { showRecordSheet, type Submit } from "./recordSheet";
 import { velocityGain } from "../instruments/voice";
 
@@ -155,30 +155,36 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     ...Object.fromEntries(MELODY_SAMPLES.map((m) => [m.key, m.url])),
   });
   /** One melody note at `hz`: the recorded note with the nearest root, pitch-shifted; synthesis if none loaded. */
-  const melodyNote = (inst: MelodyInst, hz: number, t: number, dur: number): boolean => {
+  const player = new SamplePlayer(ctx, bank);
+  const melodyNote = (inst: MelodyInst, hz: number, t: number, dur: number, source: Source): boolean => {
     const options = MELODY_SAMPLES.filter((m) => m.inst === inst && bank.has(m.key));
     if (!options.length) return false;
     const best = options.reduce((a, b) => (Math.abs(Math.log2(hz / b.root)) < Math.abs(Math.log2(hz / a.root)) ? b : a));
-    return playSample(ctx, mixer.bus("melody"), bank, best.key, t, best.gain, hz / best.root, dur);
+    return player.play(mixer.bus("melody"), best.key, t, best.gain, { rate: hz / best.root, maxDur: dur, group: "melody", source });
   };
   /** A four-note Raag Bhupali phrase on the chosen instrument, in tune with the tabla's Sa. */
-  const playPhrase = (inst: MelodyInst, t: number, step: number) => {
+  /** A new phrase replaces whatever is left of the previous one, so melody lines never pile up. */
+  const playPhrase = (inst: MelodyInst, t: number, step: number, source: Source) => {
+    player.cancelFrom("melody", t);
     const degrees = nextPhrase();
     const octave = inst === "shehnai" ? 2 : 1;
     let ok = true;
-    degrees.forEach((d, i) => { ok = melodyNote(inst, KEY * octave * (BHUPALI[d] ?? 1), t + i * step, inst === "piano" ? step * 2.2 : step * 1.15) && ok; });
+    degrees.forEach((d, i) => { ok = melodyNote(inst, KEY * octave * (BHUPALI[d] ?? 1), t + i * step, inst === "piano" ? step * 2.2 : step * 1.15, source) && ok; });
     if (!ok && inst === "shehnai") playShehnaiPhrase(ctx, mixer.bus("melody"), t, KEY, step);
   };
-  const tabla = {
-    play: (_c: BaseAudioContext, out: AudioNode, t: number, stroke: string, v: number) => {
-      if (!playSample(ctx, out, bank, `tabla:${stroke}`, t, velocityGain(v) * 1.1)) tablaSynth.play(ctx, out, t, stroke, v);
-    },
+  /** Each drum head is a choke group: a new stroke damps the one still ringing, as a hand does. */
+  const BAYA_STROKES = new Set(["ge", "ke"]);
+  const playTabla = (stroke: string, t: number, v: number, source: Source) => {
+    const out = mixer.bus(source === "player" ? "player" : "rhythm");
+    const group = BAYA_STROKES.has(stroke) ? "baya" : "dayan";
+    if (!player.play(out, `tabla:${stroke}`, t, velocityGain(v) * 1.1, { group, source })) tablaSynth.play(ctx, out, t, stroke, v);
   };
-  const dhol = (out: AudioNode, t: number, head: "bass" | "treble", v: number) => {
-    if (!playSample(ctx, out, bank, `dhol:${head}`, t, velocityGain(v))) playDhol(ctx, out, t, head, v);
+  const dhol = (head: "bass" | "treble", t: number, v: number, source: Source) => {
+    const out = mixer.bus(source === "player" ? "player" : "rhythm");
+    if (!player.play(out, `dhol:${head}`, t, velocityGain(v), { group: `dhol-${head}`, source })) playDhol(ctx, out, t, head, v);
   };
-  const manjira = (out: AudioNode, t: number, v: number) => {
-    if (!playSample(ctx, out, bank, "manjira:ching", t, velocityGain(v) * 0.8)) playManjira(ctx, out, t, v);
+  const manjira = (t: number, v: number) => {
+    if (!player.play(mixer.bus("player"), "manjira:ching", t, velocityGain(v) * 0.8, { group: "manjira" })) playManjira(ctx, mixer.bus("player"), t, v);
   };
 
   const [backdrop, tablaArt, dholArt, tanpuraArt, shehnaiArt, stream] = await Promise.all([
@@ -325,12 +331,12 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
       const { beat, cycle } = posAt(t, start, BPM, TALA);
       if (theka) {
         if (mode === "tabla") {
-          for (const s of bolToStrokes(THEKA[beat] ?? "-")) tabla.play(ctx, mixer.bus("rhythm"), t, s, beat === 0 ? 0.75 : 0.45);
+          for (const s of bolToStrokes(THEKA[beat] ?? "-")) playTabla(s, t, beat === 0 ? 0.75 : 0.45, "backing");
         } else {
-          dhol(mixer.bus("rhythm"), t, beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", beat === 0 ? 0.8 : 0.5);
+          dhol(beat % 4 === 0 || beat % 4 === 3 ? "bass" : "treble", t, beat === 0 ? 0.8 : 0.5, "backing");
         }
       }
-      if ((beat === 0 || beat === 8) && melody) { playPhrase(melody, t, BEAT); lastShehnai = t; }
+      if ((beat === 0 || beat === 8) && melody) { playPhrase(melody, t, BEAT, "backing"); lastShehnai = t; }
       if (beat === 0 && cycle !== lastSamCycle) { lastSamCycle = cycle; setTimeout(() => (samFlash = performance.now()), Math.max(0, (t - ctx.currentTime) * 1000)); }
       nextBeat += BEAT;
     }
@@ -422,7 +428,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     if (Math.hypot(x - MANJIRA.x, y - MANJIRA.y) < MANJIRA.r) {
       if (now - lastManjira < 0.15) return;
       lastManjira = now;
-      manjira(mixer.bus("player"), when(), Math.min(1, vel));
+      manjira(when(), Math.min(1, vel));
       pops.push({ x: MANJIRA.x, y: MANJIRA.y - 150, t0: performance.now(), text: "Ching", sub: "चिंग", color: CREAM });
       burst(MANJIRA.x, MANJIRA.y, 10, GOLD);
       return;
@@ -432,7 +438,7 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     if (x > sb.x && x < sb.x + sb.w && y > sb.y && y < sb.y + sb.h) {
       if (now - lastShehnai < BEAT * 4) return;
       const t = when();
-      playPhrase(tapInst(), t, BEAT / 2);
+      playPhrase(tapInst(), t, BEAT / 2, "player");
       lastShehnai = t;
       const inst = tapInst();
       pops.push({ x: sb.x + sb.w * 0.4, y: sb.y - 30, t0: performance.now(), text: inst[0]!.toUpperCase() + inst.slice(1), sub: MELODY_DEVA[inst], color: GOLD });
@@ -450,8 +456,8 @@ async function run(root: HTMLElement, canvas: HTMLCanvasElement, useCamera: bool
     const t = chart ? now : snapped;
     const v = Math.min(1, Math.max(0.35, vel));
     judgeHit(z.id, gestureT);
-    if (mode === "tabla") tabla.play(ctx, mixer.bus("player"), t, ZONE_STROKE[z.id] ?? "na", v);
-    else dhol(mixer.bus("player"), t, z.id === "zone-dhol-bass" ? "bass" : "treble", v);
+    if (mode === "tabla") playTabla(ZONE_STROKE[z.id] ?? "na", t, v, "player");
+    else dhol(z.id === "zone-dhol-bass" ? "bass" : "treble", t, v, "player");
     const info = ZONE_SOUND[z.id];
     const color = info?.color ?? GOLD;
     ripples.push({ p, zone: z.id, lx: l.x, ly: l.y, t0: performance.now(), color });

@@ -5,7 +5,7 @@ import { TALAS, type GridPos } from "../engine/tala";
 import { DEFAULT_STAGE, toStage, type Layout, type StageView } from "../layout/stageLayout";
 import type { Template } from "../templates/types";
 import type { BodyFrame, Vec2 } from "../tracking/bodyFrame";
-import { bolLabel } from "./devanagari";
+import { BOL_LABELS, bolLabel } from "./devanagari";
 import { BodyLayer } from "./layers/body";
 import { BolPops, GlowBatch } from "./layers/effects";
 import { Hud, type HudState } from "./layers/hud";
@@ -36,8 +36,8 @@ const BLOOM_LEVELS = 5;
 const POP_OUT = 0.63;
 const POP_UP = 0.49;
 const POP_TILT = 0.1;
-/** Pop centres stay this far inside the frame, so the glyph clears the left edge and the platform's right rail. */
-const POP_MIN_X = 170;
+/** Pop centres stay inside x 200 to 880 (visual spec, section 5), clear of the left edge and the platform's right rail. */
+const POP_MIN_X = 200;
 const POP_MAX_X = 880;
 /** Backing strokes move the drums less than the player's own. */
 const BACKING_STRENGTH = 0.45;
@@ -146,7 +146,6 @@ export class Stage {
     /** Resolves when every text swap in flight has landed (they are laid out off the main thread). */
     settled: async (): Promise<void> => {
       await this.world?.ring.settled;
-      await this.world?.pops.ready();
     },
     /** Draw calls of the last frame, every pass included. */
     drawCalls: (): number => this.renderer.info.render.calls,
@@ -297,10 +296,7 @@ export class Stage {
       const body = keep(new BodyLayer(this.scene, theme.palette, this.glowBack));
       const hud = keep(new Hud(this.scene, theme.palette, t));
       hud.state = this.hudState;
-      // Seeded with the strokes a player can hit, so their first pops need no text swap.
-      const seed = t.instruments.flatMap((inst) => inst.zones.map((z) => bolLabel(z.stroke))).filter((l) => l !== null);
-      const pops = keep(new BolPops(this.scene, theme.palette, seed));
-      await pops.ready();
+      const pops = keep(new BolPops(this.scene, theme.palette, BOL_LABELS));
       if (load !== this.loadId || this.destroyed) {
         for (const part of built) part.dispose();
         return;
@@ -356,7 +352,7 @@ export class Stage {
     const centre = s.shoulderL.ok && s.shoulderR.ok ? (s.shoulderL.x + s.shoulderR.x) / 2 : STAGE_W / 2;
     const side = place.center.x < centre ? -1 : 1;
     const x = clamp(place.center.x + side * POP_OUT * place.scale, POP_MIN_X, POP_MAX_X);
-    w.pops.pop(label[0], label[1], x, place.center.y - POP_UP * place.scale, side * POP_TILT, e.velocity, s.now);
+    w.pops.pop(label[0], hit.id, x, place.center.y - POP_UP * place.scale, side * POP_TILT, e.velocity, s.now);
   }
 
   /**

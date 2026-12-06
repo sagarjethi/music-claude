@@ -50,6 +50,9 @@ export function shape(text: string): { run: string; anusvara: boolean } {
   return { run: anusvara ? run.slice(0, -1) : run, anusvara };
 }
 
+/** Every bol label the stage can pop, as [Devanagari, Latin]. */
+export const BOL_LABELS: ReadonlyArray<readonly [devanagari: string, latin: string]> = Object.values(BOLS);
+
 /** Every character of the bol and tala labels, for building glyph atlases up front. */
 export const BOL_CHARS = Object.values(BOLS).flat().join("");
 export const TALA_CHARS = Object.values(TALA_NAMES).flat().join("");

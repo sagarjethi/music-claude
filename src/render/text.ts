@@ -156,6 +156,28 @@ export const textOf = (t: SdfText): string => t.userData.logical as string;
 /** Resolves when the mesh's current string is laid out. */
 export const textReady = (t: SdfText): Promise<void> => t.userData.ready as Promise<void>;
 
+/** CSS family names under which the stage's fonts are registered for canvas text. */
+export const CANVAS_FONT: Record<FontRole, string> = { display: "AirTaal Rozha One", ui: "AirTaal Anek Bold", uiHeavy: "AirTaal Anek ExtraBold" };
+
+/** Registers the self-hosted fonts with the document, once, so canvas text is shaped by the browser with them. */
+let canvasFonts: Promise<void> | undefined;
+function loadCanvasFonts(): Promise<void> {
+  canvasFonts ??= Promise.all(
+    (Object.keys(CANVAS_FONT) as FontRole[]).map(async (role) => {
+      const face = new FontFace(CANVAS_FONT[role], `url(${fontUrl(role)})`);
+      document.fonts.add(await face.load());
+    }),
+  ).then(
+    () => undefined,
+    (e: unknown) => {
+      // Not cached, so the next stage can try again after a network failure.
+      canvasFonts = undefined;
+      throw e;
+    },
+  );
+  return canvasFonts;
+}
+
 /**
  * Builds the glyph atlases up front for everything the stage can show, so the first stroke never waits on
  * glyph generation.
@@ -168,5 +190,6 @@ export function preloadFonts(): Promise<void> {
     load("display", BOL_CHARS + TALA_CHARS + "AirTaal"),
     load("ui", latin),
     load("uiHeavy", latin),
+    loadCanvasFonts(),
   ]).then(() => undefined);
 }

@@ -36,7 +36,13 @@ const cache = new Map<string, Promise<SvgArt>>();
 
 export const assetUrl = (path: string): string => `${import.meta.env.BASE_URL}${path}`;
 
-/** Loads `public/stage-art/<name>.svg`. Each file is fetched and parsed once. */
+/** Drops every loaded SVG, so the next loadArt fetches again. */
+export const forgetArt = (): void => cache.clear();
+
+/**
+ * Loads `public/stage-art/<name>.svg`. Each file is fetched and parsed once; a failed load is not remembered,
+ * so asking again after a network failure tries again.
+ */
 export function loadArt(name: string): Promise<SvgArt> {
   let art = cache.get(name);
   if (!art) {
@@ -49,6 +55,10 @@ export function loadArt(name: string): Promise<SvgArt> {
       return { doc, defs };
     })();
     cache.set(name, art);
+    const pending = art;
+    art.catch(() => {
+      if (cache.get(name) === pending) cache.delete(name);
+    });
   }
   return art;
 }

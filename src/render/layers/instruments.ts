@@ -130,7 +130,14 @@ export class Instruments {
 
   async setTemplate(t: Template): Promise<void> {
     this.clear();
-    const built = await Promise.all(t.instruments.map((inst, i) => this.build(inst, i)));
+    const results = await Promise.allSettled(t.instruments.map((inst, i) => this.build(inst, i)));
+    const built = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) {
+      // Free the drums that did load before passing the failure on.
+      for (const d of built) this.free(d);
+      throw failed.reason;
+    }
     for (const d of built) {
       this.drums.set(d.inst.id, d);
       this.scene.add(d.anchor);
@@ -263,14 +270,16 @@ export class Instruments {
   }
 
   private clear(): void {
-    for (const d of this.drums.values()) {
-      d.anchor.removeFromParent();
-      d.art.geometry.dispose();
-      (d.art.material as ShaderMaterial).dispose();
-      d.texture.dispose();
-    }
+    for (const d of this.drums.values()) this.free(d);
     this.drums.clear();
     this.order = [];
+  }
+
+  private free(d: Drum): void {
+    d.anchor.removeFromParent();
+    d.art.geometry.dispose();
+    (d.art.material as ShaderMaterial).dispose();
+    d.texture.dispose();
   }
 
   dispose(): void {

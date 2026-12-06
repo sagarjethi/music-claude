@@ -318,7 +318,8 @@ export const BAITHAK_THEME: Theme = {
 
   async build(stage: Stage): Promise<ThemeHooks> {
     const scene = stage.scene;
-    const [backdrop, art, lotusArt, tanpuraArt] = await Promise.all([
+    // Settled, not all: if any art fails to load, a backdrop that did get built must still be disposed.
+    const [back, pond, lotus, drone] = await Promise.allSettled([
       Backdrop.create(
         scene,
         {
@@ -326,7 +327,8 @@ export const BAITHAK_THEME: Theme = {
           ground: ["#bk-ground", "#bk-moonglow-rect", "#bk-stars", "#bk-trees", "#bk-water"],
           // The painted lotuses are the static fallback; the renderer blooms its own at the same places.
           layers: DEPTHS.map((d) => ({ select: `#bk-layer-${d.name}`, strip: ".bk-lotuses", parallax: d.parallax, order: d.order })),
-          border: { frame: "g#bk-border", width: 34, top: "#bk-frieze" },
+          // 36 wide: the frame's inner gold line is centred on 34 and reaches 35.5.
+          border: { frame: "g#bk-border", width: 36, top: "#bk-frieze" },
           waterTop: WATER_TOP,
         },
         PALETTE,
@@ -335,6 +337,14 @@ export const BAITHAK_THEME: Theme = {
       loadArt("lotus"),
       loadArt("tanpura"),
     ]);
+    if (back.status === "rejected" || pond.status === "rejected" || lotus.status === "rejected" || drone.status === "rejected") {
+      if (back.status === "fulfilled") back.value.dispose();
+      throw [back, pond, lotus, drone].find((r) => r.status === "rejected")!.reason;
+    }
+    const backdrop = back.value;
+    const art = pond.value;
+    const lotusArt = lotus.value;
+    const tanpuraArt = drone.value;
     const textures: Texture[] = [];
     const fields: LotusField[] = [];
     let tanpura: Mesh | undefined;

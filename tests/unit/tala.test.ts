@@ -25,3 +25,28 @@ test("tala definitions", () => {
   expect(TALAS.keherwa).toMatchObject({ beats: 8, vibhags: [4, 4], khali: [4], sam: 0 });
   expect(TALAS.dadra).toMatchObject({ beats: 6, vibhags: [3, 3], khali: [3], sam: 0 });
 });
+
+test("invalid bpm throws instead of hanging", () => {
+  for (const bpm of [NaN, 0, -60, Infinity]) {
+    expect(() => sixteenthDur(bpm)).toThrow(RangeError);
+    expect(() => posAt(1, 0, bpm, TALAS.teentaal)).toThrow(RangeError);
+    expect(() => nextSixteenthTime(1, 0, bpm)).toThrow(RangeError);
+    expect(() => nextVibhagTime(1, 0, bpm, TALAS.teentaal)).toThrow(RangeError);
+    expect(() => nextSamTime(1, 0, bpm, TALAS.teentaal)).toThrow(RangeError);
+  }
+  expect(() => sixteenthDur(NaN)).toThrow("bpm must be a finite number > 0");
+});
+
+test("a time exactly on a Sam line returns the following Sam", () => {
+  expect(nextSamTime(16, 0, 60, TALAS.teentaal)).toBeCloseTo(32);
+  expect(nextSamTime(0, 0, 60, TALAS.teentaal)).toBeCloseTo(16);
+});
+
+test("t before startTime returns startTime", () => {
+  expect(nextSixteenthTime(-5, 10, 60)).toBeCloseTo(10);
+  expect(nextVibhagTime(-5, 10, 60, TALAS.teentaal)).toBeCloseTo(10);
+  expect(nextSamTime(-5, 10, 60, TALAS.teentaal)).toBeCloseTo(10);
+});
+
+test("nextVibhagTime teentaal from t=1 at 60 bpm is 4", () =>
+  expect(nextVibhagTime(1, 0, 60, TALAS.teentaal)).toBeCloseTo(4));

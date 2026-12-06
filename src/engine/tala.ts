@@ -25,8 +25,9 @@ const SIXTEENTHS_PER_BEAT = 4;
 /** Absorbs float error so a time exactly on a grid line counts as that line. */
 const EPS = 1e-9;
 
-/** Duration of one sixteenth in seconds. */
+/** Duration of one sixteenth in seconds. Every grid function goes through this, so it is the single bpm guard. */
 export function sixteenthDur(bpm: number): number {
+  if (!Number.isFinite(bpm) || bpm <= 0) throw new RangeError("bpm must be a finite number > 0");
   return 60 / bpm / SIXTEENTHS_PER_BEAT;
 }
 

@@ -44,3 +44,16 @@ Task 4: dispatched (base 0ea5506, opus)
 Task 4 review: Needs fixes (replay stop in callback; swallowed detect failures). Fix round 1 dispatched incl. minors. Carry: wire ?replay=<fixture> in Task 10 app shell.
 Task 4: complete (commits cf52ba1, 3cb8d9b, 26e5d86; review clean after fix round 1 + backoff; open: real-camera check of handedness/open/pinch thresholds; wire ?replay in Task 10)
 Note: demo session added a public gallery with Vercel Blob upload (d2d5b21) - conflicts with spec no-upload constraint; raised with Sagar, pending decision.
+Task 5: dispatched (base e58aa7d, opus)
+Task 5 review: Needs fixes (phantom strikes from outliers, spread flicker, intensity flicker on wrist dropout). Ruling: filterUnitsPerScreen kept and owned by lead. Fix round 1 dispatched.
+Task 5 re-review 1: 2-6 fixed; strike 2-frame guard regressed real strikes at 20-30 fps. Ruling: confirm-then-emit on raw travel with return ratio, frame-rate independent. Fix round 2 dispatched.
+PUSH FREEZE (relayed from Sagar via session 'Music cloud chat history export'): no git push of any kind; GitHub main reset to 0ea5506 (tag pre-7pm); never fast-forward or push main again. Commit locally only.
+Ruling: strikeMinSpeed 1.4 (option B) - between-frame speed cannot reach 1.6 for valid strikes at 20 fps phase 0; travel+confirm do the rejecting; 1.2 fails glitch test so 1.4 keeps margin - risk: slightly more sensitive arming on real cameras.
+Push freeze lifted (relayed): main == feat/airtaal == af0dfdc on GitHub. Resume push-after-task with fetch/compare first.
+Task 5 re-review 2: Needs fixes (multi-seed glitch phantoms, rhythmic strikes rejected by return-ratio, loose t test). Fix round 3 dispatched: 3-sample median pre-filter, snap-back vs rebound check, reviewer experiments become tests.
+Task 5: fix round 3/5 (re-review: glitch phantoms fixed; open: 20-24 fps rhythm, 30 fps lock-out after dropout, anchor simplification, report claim; commits af0dfdc..b8df65a)
+Task 5: fix round 4 dispatched to fresh implementer (fable) with task-5-round4-findings.md
+Task 5: fix round 4 done (06c47a2), all controller acceptance numbers reported met; scoped re-review dispatched.
+Task 5: fix round 4/5 (all 4 addressed, 0 open; commits b8df65a..06c47a2)
+Task 5: complete (commits d88821c..06c47a2, review clean after 4 fix rounds). Known v1 limits: single bounce tap at 20-24 fps (6/20, 15/20); 0.15 strokes at 20 fps 5/s lock out at 26/100 phases; first 1-2 strokes of a 20-24 fps rhythm missed; rare single phantom from 3 consecutive glitched frames is within design.
+Task 5: minor (deferred): add one comment at detectors.ts strict/loose undefined handling (:161/:199).

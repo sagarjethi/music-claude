@@ -10,6 +10,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: resolve(root, "index.html"),
+        play: resolve(root, "play.html"),
         gallery: resolve(root, "gallery.html"),
       },
     },

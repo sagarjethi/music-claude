@@ -5,6 +5,6 @@ if (app) {
   } else if (import.meta.env.DEV && new URLSearchParams(location.search).has("recordFrames")) {
     void import("./dev/recordFrames").then(({ mountRecordFrames }) => mountRecordFrames(app));
   } else {
-    void import("./demo/demo").then(({ mountDemo }) => mountDemo(app));
+    void import("./landing/landing").then(({ mountLanding }) => mountLanding(app));
   }
 }

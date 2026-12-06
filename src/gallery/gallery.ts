@@ -102,7 +102,7 @@ async function load(): Promise<void> {
     const recordings = await listRecordings();
     grid.replaceChildren(...recordings.map(card));
     if (recordings.length === 0) {
-      setStatus("No reels yet", "Be the first: play a groove in the air and share your recording.", { href: "/", label: "Start playing" });
+      setStatus("No reels yet", "Be the first: play a groove in the air and share your recording.", { href: "/play", label: "Start playing" });
     }
   } catch (err) {
     grid.replaceChildren();

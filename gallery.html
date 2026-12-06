@@ -13,15 +13,18 @@
   <body>
     <header class="top">
       <div class="brand">
-        <h1>AirTaal Gallery</h1>
+        <h1><a href="/" style="color: inherit; text-decoration: none" aria-label="AirTaal home">AirTaal</a> Gallery</h1>
         <p class="tagline">Reels played on Indian instruments, in the air.</p>
       </div>
-      <a class="play" href="/">Play now</a>
+      <a class="play" href="/play">Play now</a>
     </header>
     <main>
       <p id="status" class="status" role="status" aria-live="polite"></p>
       <section id="grid" class="grid" aria-label="Recordings"></section>
     </main>
+    <footer style="padding: 0 16px 32px; text-align: center; font-size: 14px">
+      <a href="/credits.html" style="color: #f2b544">Sound credits</a>
+    </footer>
     <script type="module" src="/src/gallery/gallery.ts"></script>
   </body>
 </html>

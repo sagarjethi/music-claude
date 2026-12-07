@@ -80,3 +80,11 @@ Task 8: fix round 2/5 (6 addressed, 0 open; commits b9c0974..9fe7b8c)
 Task 8: complete (commits 9f4a17b..9fe7b8c, review clean).
 Task 8: minor (deferred): atlas label offset for तूं/Tun overlaps.
 Shell contract (Task 10): stage.setView(camera aspect); computeLayout(frame, template, prev, stage.view); hitTest(toStage(wrist, stage.view), ...); emit initial presence.
+Task 9: dispatched (base 2ee85ce, opus)
+Task 9: implemented (5196b96), review dispatched. Task 10 contract: AudioContext must be running before Recorder.start(); first tick after 1 s; one of onStop/onError per clip.
+Task 9 review: Needs fixes (data after recorder error discarded; load-dependent tests). Fix round 1 dispatched.
+Ruling: bare video/mp4 stays in the mime order - fallback for Safari versions rejecting the explicit codec string - cost: a Chromium build without H.264 may produce an MP4 some apps refuse.
+Carry to Task 10: await ctx.resume() and check state === running before Recorder.start(); handle Mixer.recordTap null; disable Share while sharing; record one 30 s clip end to end from the real Stage + Mixer; manual iOS Safari check stays with Sagar.
+Task 9: fix round 1/5 (5 addressed, 0 open; commits 5196b96..51616e0)
+Task 9: complete (commits 5196b96..51616e0, review clean).
+Task 9: minor (deferred): share.ts:22 shadowed name; test capture track never stopped.

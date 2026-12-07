@@ -88,3 +88,24 @@ Carry to Task 10: await ctx.resume() and check state === running before Recorder
 Task 9: fix round 1/5 (5 addressed, 0 open; commits 5196b96..51616e0)
 Task 9: complete (commits 5196b96..51616e0, review clean).
 Task 9: minor (deferred): share.ts:22 shadowed name; test capture track never stopped.
+Ruling: Task 10 mounts at /studio (studio.html, src/studio.ts), not from src/main.ts - / is the landing page and /play the live demo owned by the demo session - cost: two playable apps until Sagar picks one.
+Task 10: dispatched (base 6f27757, opus)
+Ruling: watermark and share URL use the live host music-orchestra-team.vercel.app from one constant (src/brand.ts) - ownership of airtaal.app is unconfirmed - cost: regenerate baseline if Sagar buys or owns the domain.
+INCIDENT: Task 10 implementer ran 'pkill -f "playwright test"' (matches all projects) around 10:33 on 2026-12-07; may have killed a run in agenticHackthon. Told Sagar; rule 12 added.
+Task 10: implemented (51a2ec6), review dispatched.
+Task 10 review: Needs fixes (drums unreachable at normal laptop distance; audio interruption while recording; preview plays while hidden). Fix round 1 dispatched.
+Ruling: layout keeps playable instruments fully on stage (scale cap + clamped centres) and estimates hips from shoulders when missing - spec says instruments stay reachable whatever the distance - cost: drums sit in front of the torso, not at the hips, when the player is close.
+Open question for the real-camera check: strikes use the wrist position, not the palm or fingertips; decide after Sagar plays it.
+Task 10: fix round 1 done (fbf6b99), scoped re-review dispatched.
+Task 10: fix round 1/5 (6 of 8 addressed; open: ordinary strikes silent beyond ~2 m laptop / ~1.3 m phone, preview plays hidden after native play; commits 51a2ec6..fbf6b99). Fix round 2 dispatched.
+Ruling: keep strike thresholds in screen units for v1 and have the framing guide state the working range - thresholds were tuned on synthetic glitch noise and need real recordings to retune safely - cost: full-body framing from 3 m needs very hard strikes until then.
+Follow-up after real-camera data: scale strikeMinSpeed/strikeMinTravel by shoulder width with a noise floor (reviewer trial 0.8/0.05 gave 100% at 3 m, false strikes unchecked).
+Task 10: fix round 2 done (6e117d1), scoped re-review dispatched.
+Task 10: fix round 2/5 (preview addressed, range addressed; open: guide says step back when far too far, rejects playable high-camera/leaning poses, flickers at the edge; commits fbf6b99..6e117d1). Fix round 3 dispatched.
+Ruling: CLOSE_REACH 0.7 accepted on reviewer evidence. Guide principle: silence over wrong advice.
+Known limit: at 20 fps the working range is shorter (needs about 460-495 px shoulders); 1.90 m players lose strikes in the last 10% of the range.
+Task 10: fix round 3 done (6af8404), scoped re-review dispatched.
+Task 10: fix round 3/5 (5 addressed, 0 blocking; commits 6e117d1..6af8404)
+Task 10: complete (commits 51a2ec6..6af8404, review clean). MINIMUM DEMO reached at /studio.
+Task 10: minor (deferred): sideways sway within 0.9 m laptop / 0.5 m phone alternates back and middle (standing.ts:119); Raise line may misfire for wide hips + short trunk (standing.ts:116, check on real camera); hip flicker can cause 10-13 changes a minute.
+Still open: real person on a real camera, Safari, iOS, older laptop with tracking + recording.

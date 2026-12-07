@@ -94,7 +94,7 @@ export function startApp(root: HTMLElement, opts: AppOptions = {}): { destroy():
         return module.openCameraSource();
       },
       onStep: start.stepDone,
-      onFit: framing.see,
+      onStanding: framing.see,
       onNote(e) {
         if (e.source === "player") framing.played();
         if (!debug) return;

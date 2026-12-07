@@ -3,7 +3,8 @@ import { AudioEngine } from "./engine/audioEngine";
 import type { NoteEvent } from "./engine/noteEvents";
 import { TALAS, posAt } from "./engine/tala";
 import { GestureEngine } from "./gestures/detectors";
-import { DEFAULT_STAGE, HipLine, computeLayout, fitOf, type Fit, type Layout, type StageView } from "./layout/stageLayout";
+import { DEFAULT_STAGE, HipLine, computeLayout, type Layout, type StageView } from "./layout/stageLayout";
+import { standingOf, type Standing } from "./layout/standing";
 import { JamMode } from "./modes/jam";
 import { Recorder } from "./record/recorder";
 import { Stage, type HudState } from "./render/stage";
@@ -85,8 +86,8 @@ export interface SessionOptions {
   template: Template;
   openSource: () => Promise<BodySource>;
   onStep: (done: StartStep) => void;
-  /** Called for every tracked frame, with how the player fits the stage in it. `t` is the frame's time in ms. */
-  onFit: (t: number, fit: Fit) => void;
+  /** Called for every tracked frame, with where the player stands in it. `t` is the frame's time in ms. */
+  onStanding: (t: number, standing: Standing | null) => void;
   onNote: (e: NoteEvent) => void;
   /** The audio stopped without being asked to, as when a call comes in on a phone. */
   onAudioStopped: () => void;
@@ -291,7 +292,7 @@ export class Session {
       if (intent.type === "intensity") this.setHud({ intensity: intent.level });
       jam.handle(intent, this.opts.ctx.currentTime);
     }
-    this.opts.onFit(f.t, fitOf(f, this.layout, this.opts.template, stage.view));
+    this.opts.onStanding(f.t, standingOf(f, this.layout, this.opts.template, stage.view));
   };
 
   private followAspect(stage: Stage, source: BodySource): void {

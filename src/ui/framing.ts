@@ -1,4 +1,4 @@
-import { MIN_SHOULDERS, type Fit } from "../layout/stageLayout";
+import { StandingGuide, type Advice, type Standing } from "../layout/standing";
 import { fromMarkup, part, standBack } from "./dom";
 
 /**
@@ -14,26 +14,19 @@ const FIGURE = `
 const FIGURE_TOP = 305;
 /** The inner edge of the painted border. */
 const FIGURE_BOTTOM = 1886;
-/** A player who has not been in the right place for this long gets the guide back. */
-const LOST_MS = 1000;
-/** New advice replaces the old only after this long, so two that are equally true do not alternate. */
-const SETTLE_MS = 500;
-/** Too far turns to near enough this much past MIN_SHOULDERS, in stage pixels. */
-const FAR_MARGIN = 15;
-
-type Advice = "middle" | "back" | "closer";
 const LINES: Record<Advice, () => string> = {
+  raise: () => (matchMedia("(pointer: coarse)").matches ? "Raise your phone" : "Raise the camera"),
+  closer: () => "Come a little closer",
   middle: () => "Move to the middle",
   back: standBack,
-  closer: () => "Come a little closer",
 };
 
 /**
  * Shows where to stand until the player is in the right place: an outline that fills with gold from the feet up as
- * head, shoulders, drums and distance come right, and a line that says which way to move. Then it says what to do, until
- * the first strike sounds. It is only advice: whatever it says, strikes that register play. `t` is in ms.
+ * more comes right, and a line that says what to change. Then it says what to do, until the first strike sounds. It is
+ * only advice: whatever it says, strikes that register play. `t` is in ms.
  */
-export function createFraming(): { el: HTMLElement; see(t: number, fit: Fit): void; played(): void } {
+export function createFraming(): { el: HTMLElement; see(t: number, standing: Standing | null): void; played(): void } {
   const el = fromMarkup(`
     <div class="at-framing" data-state="stand">
       <svg viewBox="0 0 1080 1920" aria-hidden="true">
@@ -52,12 +45,8 @@ export function createFraming(): { el: HTMLElement; see(t: number, fit: Fit): vo
     </div>`);
   const line = part(el, "p");
   const fill = part<SVGRectElement>(el, "#at-framing-fill rect");
-  let rightAt = -Infinity;
+  const guide = new StandingGuide();
   let hasPlayed = false;
-  let far = false;
-  /** What the guide says now, and what it would say next and since when. */
-  let advice: Advice | null = "back";
-  let next: { advice: Advice; since: number } = { advice: "back", since: -Infinity };
 
   const show = (state: "stand" | "advise" | "strike" | "done", text: string) => {
     el.dataset.state = state;
@@ -77,21 +66,13 @@ export function createFraming(): { el: HTMLElement; see(t: number, fit: Fit): vo
 
   return {
     el,
-    see(t, fit) {
-      const parts = [fit.head, fit.shoulders, fit.instruments].filter(Boolean).length;
-      far = fit.shoulderWidth < MIN_SHOULDERS + (far ? FAR_MARGIN : 0);
-      if (parts === 3 && !far) {
-        rightAt = t;
-        advice = null;
-      } else {
-        const now = fit.offCentre ? "middle" : parts < 3 ? "back" : "closer";
-        if (now !== next.advice) next = { advice: now, since: t };
-        if (advice === null ? t - rightAt > LOST_MS : t - next.since >= SETTLE_MS) advice = next.advice;
-      }
+    see(t, standing) {
+      guide.update(t, standing);
+      const { advice } = guide;
       if (advice) {
-        setFill((parts + (far ? 0 : 1)) / 4);
-        // Whoever plays from far away knows the stage by now; the outline would only be in the way.
-        show(advice === "closer" && hasPlayed ? "advise" : "stand", LINES[advice]());
+        setFill(guide.share);
+        // The outline shows where to stand. It is no help with the camera, and in the way of someone who already plays.
+        show(advice === "raise" || (advice === "closer" && hasPlayed) ? "advise" : "stand", LINES[advice]());
       } else if (hasPlayed) show("done", "");
       else show("strike", "Strike the drums with your hands");
     },

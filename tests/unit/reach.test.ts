@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { MIN_SHOULDERS, computeLayout, fitOf, hitTest, toStage, type Fit, type Layout } from "../../src/layout/stageLayout";
+import { MIN_SIZE } from "../../src/layout/standing";
+import { computeLayout, hitTest, toStage, type Layout } from "../../src/layout/stageLayout";
 import { BAITHAK } from "../../src/templates/baithak";
 import { LAPTOP, PHONE, WIDE_LAPTOP, stand, viewOf, wristPlaces, type Camera } from "../fixtures/person";
-import { look, lookAndFit, shareThatSounds, type Scene } from "../fixtures/scene";
+import { DRUM_IDS, measure, shareThatSounds, type Scene } from "../fixtures/scene";
 
 const DRUMS = [
   ["baya", "l"],
@@ -54,95 +55,32 @@ describe("a 1.70 m person can play both drums", () => {
   });
 });
 
-/** Laptop and phone distances a player is likely to try. */
-const LAPTOP_AT = [1.0, 1.3, 1.5, 2.0, 2.5, 3.0];
-const PHONE_AT = [1.0, 1.2, 1.3, 1.9, 2.5];
-const PLACES: [string, Scene][] = [
-  ...LAPTOP_AT.map((distance): [string, Scene] => [`laptop at ${distance} m`, { camera: LAPTOP, distance }]),
-  ...PHONE_AT.map((distance): [string, Scene] => [`phone at ${distance} m`, { camera: PHONE, distance }]),
-];
-const allRight = (f: Fit) => f.head && f.shoulders && f.instruments;
-const sounding = (scene: Scene) => Math.min(shareThatSounds(scene, "baya"), shareThatSounds(scene, "dayan"));
+/** The hand this far in front of the body: hanging beside it, a little forward, and with the elbow well bent. */
+const DEPTHS = [0.05, 0.2, 0.3];
+/** The worst share of ordinary strikes over both drums and every depth the arm gets to. */
+function worstShare(scene: Scene): number {
+  const shares = DRUM_IDS.flatMap((drum) => DEPTHS.map((z) => shareThatSounds(scene, drum, z))).filter((s) => s !== null);
+  return shares.length ? Math.min(...shares) : 0;
+}
 
 describe("ordinary strikes, 20 cm and 2.5 m/s at 30 fps", () => {
-  it.each(PLACES)("%s: they sound on the right drum, or the player counts as too far", (_name, scene) => {
-    const { fit } = lookAndFit(scene);
-    expect(allRight(fit)).toBe(true);
-    const inRange = scene.distance <= (scene.camera === LAPTOP ? 2.0 : 1.2);
-    expect(fit.shoulderWidth >= MIN_SHOULDERS).toBe(inRange);
-    if (inRange) expect(sounding(scene)).toBeGreaterThanOrEqual(0.9);
-    else expect(sounding(scene)).toBeLessThan(0.9);
-  });
-
-  it("MIN_SHOULDERS is where they start to get lost, on every camera", () => {
-    for (const camera of [LAPTOP, WIDE_LAPTOP, PHONE]) {
-      const width = (distance: number) => lookAndFit({ camera, distance }).fit.shoulderWidth;
-      // The furthest place that still counts as near enough.
-      let distance = 1;
-      while (width(distance + 0.01) >= MIN_SHOULDERS) distance += 0.01;
-      expect(sounding({ camera, distance })).toBeGreaterThanOrEqual(0.9);
-      expect(sounding({ camera, distance: distance * 1.1 })).toBeLessThan(0.9);
-    }
-  });
-});
-
-describe("fitOf", () => {
-  const fitted = { head: true, shoulders: true, instruments: true, offCentre: false };
-
-  it.each(PLACES)("a player in the middle fits, %s", (_name, scene) => expect(lookAndFit(scene).fit).toMatchObject(fitted));
-
-  it("0.7 m from a laptop is too close, and moving to the middle would not help", () => {
-    for (const x of [0, 0.1]) expect(lookAndFit({ camera: LAPTOP, distance: 0.7, x }).fit).toMatchObject({ shoulders: false, offCentre: false });
-  });
-
   it.each([
-    ["laptop, one shoulder off the stage", { camera: LAPTOP, distance: 1.3, x: 0.2 }],
-    ["laptop, to the left", { camera: LAPTOP, distance: 1.5, x: -0.25 }],
-    // The tracker drops both shoulders when one is out of the picture, so only the head is left to judge by.
-    ["phone, one shoulder out of the picture", { camera: PHONE, distance: 1.0, x: 0.2 }],
-  ] as [string, Scene][])("a player beside the middle is off-centre: %s", (_name, scene) => {
-    const { fit } = lookAndFit(scene);
-    expect(allRight(fit)).toBe(false);
-    expect(fit.offCentre).toBe(true);
-  });
-
-  it("shoulders the tracker loses for a player in the middle are not called off-centre", () => {
-    const frame = look({ camera: PHONE, distance: 1.0 });
-    delete frame.shoulders;
-    expect(fitOf(frame, {}, BAITHAK, viewOf(PHONE))).toMatchObject({ shoulders: false, offCentre: false });
-  });
-
-  it("a phone on the floor does not fit when the hands get to almost nothing of the drums", () => {
-    for (const [cameraHeight, distance] of [[0.3, 0.5], [0.3, 0.6], [0.3, 0.7], [0.45, 0.5], [0.45, 0.6]] as const) {
-      const scene = { camera: PHONE, distance, cameraHeight };
-      const { fit } = lookAndFit(scene);
-      // Near enough by size, so only the reach can tell.
-      expect(fit.shoulderWidth).toBeGreaterThanOrEqual(MIN_SHOULDERS);
-      expect(sounding(scene)).toBeLessThan(0.9);
-      expect(fit.instruments).toBe(false);
-    }
-  });
-
-  it.each([
-    ["phone 0.6 m high", PHONE, 0.6, [0.8, 0.9, 1.0]],
-    ["phone on a table", PHONE, 0.8, [0.7, 0.9, 1.1]],
-    ["laptop on a low table", LAPTOP, 0.75, [1.0, 1.5]],
-    ["laptop on a desk", LAPTOP, 0.95, [1.0, 1.5, 2.0]],
-  ] as [string, Camera, number, number[]][])("%s fits, and the strikes sound", (_name, camera, cameraHeight, distances) => {
+    ["laptop", LAPTOP, [1.0, 1.3, 1.5, 2.0]],
+    ["wide laptop", WIDE_LAPTOP, [1.0, 1.5, 1.75]],
+    ["phone", PHONE, [0.7, 1.0, 1.2]],
+  ] as [string, Camera, number[]][])("sound on the right drum inside the range of a %s", (_name, camera, distances) => {
     for (const distance of distances) {
-      const scene = { camera, distance, cameraHeight };
-      expect(lookAndFit(scene).fit).toMatchObject(fitted);
-      expect(sounding(scene)).toBeGreaterThanOrEqual(0.9);
+      expect(measure({ camera, distance }).standing!.size).toBeGreaterThanOrEqual(MIN_SIZE);
+      expect(worstShare({ camera, distance })).toBeGreaterThanOrEqual(0.9);
     }
   });
 
-  it("nobody fits without a body or instruments", () => {
-    expect(fitOf({ t: 0, present: false, wrists: {}, hands: {} }, {}, BAITHAK, viewOf(LAPTOP))).toEqual({
-      head: false,
-      shoulders: false,
-      instruments: false,
-      offCentre: false,
-      shoulderWidth: 0,
-    });
+  it("get lost soon below MIN_SIZE, and not above it, on every camera", () => {
+    for (const camera of [LAPTOP, WIDE_LAPTOP, PHONE]) {
+      let distance = 1;
+      while (measure({ camera, distance: distance + 0.01 }).standing!.size >= MIN_SIZE) distance += 0.01;
+      expect(worstShare({ camera, distance })).toBeGreaterThanOrEqual(0.9);
+      expect(worstShare({ camera, distance: distance * 1.1 })).toBeLessThan(0.9);
+    }
   });
 });

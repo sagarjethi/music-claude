@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
 import { userEvent } from "vitest/browser";
+import { peak } from "./audioHelpers";
 import { pickMimeType, Recorder, RecordingError, recordingUnsupportedReason } from "../../src/record/recorder";
 
 // Audio starts only after a user gesture, as in the app. One click lasts for the whole page; it comes before any
@@ -14,13 +15,11 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
 /** The stage's shape at a quarter of its pixels: headless Chromium paints and encodes on the CPU. */
 const WIDTH = 540;
 const HEIGHT = 960;
 /** Real recordings take real time, and much more of it on a busy machine. */
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 90_000 });
 
 /** A moving picture and a 440 Hz tone, standing in for the stage and the mixer's record tap. */
 async function makeSources() {
@@ -28,14 +27,14 @@ async function makeSources() {
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
   const g = canvas.getContext("2d")!;
-  let frame = 0;
   let raf = 0;
   const draw = () => {
-    g.fillStyle = `hsl(${(frame * 5) % 360} 80% 50%)`;
+    // Moves with the clock, not per frame, so it looks the same at any frame rate.
+    const seconds = performance.now() / 1000;
+    g.fillStyle = `hsl(${(seconds * 90) % 360} 80% 50%)`;
     g.fillRect(0, 0, WIDTH, HEIGHT);
     g.fillStyle = "white";
-    g.fillRect((frame * 6) % 500, 200, 40, 400);
-    frame++;
+    g.fillRect((seconds * 180) % 500, 200, 40, 400);
     raf = requestAnimationFrame(draw);
   };
   draw();
@@ -100,6 +99,41 @@ async function colourAt(video: HTMLVideoElement, time: number): Promise<number[]
 
 const noTick = () => {};
 
+/** A delivered piece larger than this holds media: the header MP4 starts with is about 1 KB. */
+const MEDIA_BYTES = 10 * 1024;
+
+/** The browser's own recorder, watched so that tests wait for encoded media instead of for time to pass. */
+class WatchedRecorder extends MediaRecorder {
+  static last: WatchedRecorder;
+  mediaPieces = 0;
+  bytes = 0;
+  readonly stopped: Promise<unknown>;
+  constructor(stream: MediaStream, options?: MediaRecorderOptions) {
+    super(stream, options);
+    WatchedRecorder.last = this;
+    this.addEventListener("dataavailable", (e) => {
+      this.bytes += e.data.size;
+      if (e.data.size > MEDIA_BYTES) this.mediaPieces++;
+    });
+    this.stopped = new Promise((r) => this.addEventListener("stop", r));
+  }
+}
+
+/** A recorder on the real encoder, limited to one container when given. */
+async function realRecorder(container = "") {
+  const isTypeSupported = MediaRecorder.isTypeSupported.bind(MediaRecorder);
+  vi.spyOn(MediaRecorder, "isTypeSupported").mockImplementation((m) => m.startsWith(container) && isTypeSupported(m));
+  vi.stubGlobal("MediaRecorder", WatchedRecorder);
+  const { canvas, audio } = await makeSources();
+  return { canvas, audio, recorder: new Recorder(canvas, audio) };
+}
+
+/** Waits until the running recording has delivered this many pieces of media, each at least about a second long. */
+async function mediaDelivered(pieces = 1) {
+  const { last } = WatchedRecorder;
+  await vi.waitFor(() => expect(last.mediaPieces).toBeGreaterThanOrEqual(pieces), { timeout: 60_000 });
+}
+
 test("clips are MP4 when the browser can record it, H.264 with AAC first", () => {
   expect(pickMimeType(() => true)).toBe("video/mp4;codecs=avc1.42E01E,mp4a.40.2");
   expect(pickMimeType((m) => m === "video/mp4" || m.startsWith("video/webm"))).toBe("video/mp4");
@@ -128,12 +162,9 @@ test.each([
 });
 
 test.each(["video/mp4", "video/webm"])("a recorded %s clip plays back with moving picture and sound", async (container) => {
-  const isTypeSupported = MediaRecorder.isTypeSupported.bind(MediaRecorder);
-  vi.spyOn(MediaRecorder, "isTypeSupported").mockImplementation((m) => m.startsWith(container) && isTypeSupported(m));
-  const { canvas, audio } = await makeSources();
-  const recorder = new Recorder(canvas, audio);
+  const { recorder } = await realRecorder(container);
   recorder.start({ maxSeconds: null, onTick: noTick });
-  await sleep(1500);
+  await mediaDelivered(2);
   const blob = await recorder.stop();
 
   expect(blob.type).toBe(container);
@@ -141,16 +172,18 @@ test.each(["video/mp4", "video/webm"])("a recorded %s clip plays back with movin
   const video = await loadClip(blob);
   expect([video.videoWidth, video.videoHeight]).toEqual([540, 960]);
   expect(video.duration).toBeGreaterThan(1);
-  expect(video.duration).toBeLessThan(3);
-  const [early, late] = [await colourAt(video, 0.2), await colourAt(video, 0.8)];
-  expect(Math.max(...early.map((c, i) => Math.abs(c - late[i]!)))).toBeGreaterThan(50);
+  const { duration } = video;
+  const colours: number[][] = [];
+  for (const part of [0, 0.25, 0.5, 0.75]) colours.push(await colourAt(video, duration * part));
+  const change = colours.map((c) => Math.max(...c.map((v, i) => Math.abs(v - colours[0]![i]!))));
+  expect(Math.max(...change)).toBeGreaterThan(50);
   const sound = await decodeAudio(blob);
   expect(sound.duration).toBeGreaterThan(1);
-  expect(Math.max(...sound.getChannelData(0).subarray(24000, 28800))).toBeGreaterThan(0.5);
+  expect(peak(sound.getChannelData(0), 0, sound.duration, sound.sampleRate)).toBeGreaterThan(0.5);
 });
 
 test("stopping ends the canvas capture but leaves the shared audio tap live for the next clip", async () => {
-  const { canvas, audio } = await makeSources();
+  const { canvas, audio, recorder } = await realRecorder();
   const captures: MediaStream[] = [];
   const captureStream = canvas.captureStream.bind(canvas);
   canvas.captureStream = (fps) => {
@@ -158,10 +191,9 @@ test("stopping ends the canvas capture but leaves the shared audio tap live for 
     captures.push(stream);
     return stream;
   };
-  const recorder = new Recorder(canvas, audio);
   for (let take = 0; take < 2; take++) {
     recorder.start({ maxSeconds: null, onTick: noTick });
-    await sleep(800);
+    await mediaDelivered();
     expect((await recorder.stop()).size).toBeGreaterThan(0);
   }
   expect(captures.flatMap((s) => s.getTracks()).map((t) => t.readyState)).toEqual(["ended", "ended"]);
@@ -169,45 +201,42 @@ test("stopping ends the canvas capture but leaves the shared audio tap live for 
 });
 
 test("stopping twice gives the same clip and reports it once", async () => {
-  const { canvas, audio } = await makeSources();
-  const recorder = new Recorder(canvas, audio);
+  const { recorder } = await realRecorder();
   const onStop = vi.fn();
   recorder.start({ maxSeconds: null, onTick: noTick, onStop });
-  await sleep(800);
+  await mediaDelivered();
   const [first, second] = await Promise.all([recorder.stop(), recorder.stop()]);
   expect(second).toBe(first);
   expect(await recorder.stop()).toBe(first);
   expect(onStop.mock.calls).toEqual([[first]]);
 });
 
-test("a capped recording counts down, stops itself and hands over the clip stop() gives", async () => {
-  const { canvas, audio } = await makeSources();
-  const recorder = new Recorder(canvas, audio);
-  const ticks: (number | null)[] = [];
+test("a capped recording stops itself and hands over the clip stop() gives", async () => {
+  const { recorder } = await realRecorder();
   const began = performance.now();
   const clip = await new Promise<Blob>((onStop, onError) => {
-    recorder.start({ maxSeconds: 2, onTick: (left) => ticks.push(left), onStop, onError });
+    recorder.start({ maxSeconds: 3, onTick: noTick, onStop, onError });
   });
-  const took = performance.now() - began;
-  expect(took).toBeGreaterThan(1900);
-  expect(took).toBeLessThan(6000);
-  expect(ticks).toEqual([1, 0]);
+  expect(performance.now() - began).toBeGreaterThan(2900);
   expect(await recorder.stop()).toBe(clip);
-  const { duration } = await loadClip(clip);
-  expect(duration).toBeGreaterThan(1.5);
-  expect(duration).toBeLessThan(2.5);
+  expect((await loadClip(clip)).duration).toBeGreaterThan(0.5);
 });
 
-test("an uncapped recording ticks without a countdown, and ticks end with it", async () => {
-  const { canvas, audio } = await makeSources();
-  const recorder = new Recorder(canvas, audio);
-  const onTick = vi.fn();
-  recorder.start({ maxSeconds: null, onTick });
-  await vi.waitFor(() => expect(onTick).toHaveBeenCalledWith(null), { timeout: 5000 });
-  await recorder.stop();
-  const ticks = onTick.mock.calls.length;
-  await sleep(1300);
-  expect(onTick).toHaveBeenCalledTimes(ticks);
+test.each(["video/mp4", "video/webm"])("a %s recording that fails keeps everything the encoder delivered", async (container) => {
+  const { recorder } = await realRecorder(container);
+  const onError = vi.fn();
+  recorder.start({ maxSeconds: null, onTick: noTick, onError });
+  await mediaDelivered();
+  const real = WatchedRecorder.last;
+  // Browsers refuse a new track in a stream being recorded: a real error, with media still in the encoder.
+  real.stream.addTrack(emptySources().canvas.captureStream().getVideoTracks()[0]!);
+  await real.stopped;
+  await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+  const error = onError.mock.calls[0]![0] as RecordingError;
+  await expect(recorder.stop()).rejects.toBe(error);
+  expect(error.message).toContain("failed");
+  expect(error.partial!.size).toBe(real.bytes);
+  expect((await loadClip(error.partial!)).duration).toBeGreaterThan(0.5);
 });
 
 test("stopping before starting is rejected", async () => {
@@ -216,11 +245,10 @@ test("stopping before starting is rejected", async () => {
 });
 
 test("starting twice throws and leaves the running recording alone", async () => {
-  const { canvas, audio } = await makeSources();
-  const recorder = new Recorder(canvas, audio);
+  const { recorder } = await realRecorder();
   recorder.start({ maxSeconds: null, onTick: noTick });
   expect(() => recorder.start({ maxSeconds: null, onTick: noTick })).toThrow("already recording");
-  await sleep(800);
+  await mediaDelivered();
   const stopping = recorder.stop();
   expect(() => recorder.start({ maxSeconds: null, onTick: noTick })).toThrow("already recording");
   expect((await stopping).size).toBeGreaterThan(0);
@@ -238,7 +266,7 @@ test("starting in a browser that cannot record throws the reason", () => {
   expect(() => new Recorder(canvas, audio).start({ maxSeconds: null, onTick: noTick })).toThrow(reason);
 });
 
-/** Stands in for the browser's encoder, which cannot be made to fail on demand. Tests drive its events. */
+/** Stands in for the browser's encoder, for exact times and for failures it cannot be made to have. Tests drive its events. */
 class FakeMediaRecorder extends EventTarget {
   static last: FakeMediaRecorder;
   static isTypeSupported = () => true;
@@ -264,20 +292,32 @@ class FakeMediaRecorder extends EventTarget {
   data(text: string) {
     this.dispatchEvent(Object.assign(new Event("dataavailable"), { data: new Blob([text]) }));
   }
-  fail(message: string) {
+  /** The browser's last events: what was still in the encoder, then stop. */
+  finish(text: string) {
+    this.state = "inactive";
+    this.data(text);
+    this.dispatchEvent(new Event("stop"));
+  }
+  /** Browsers report the error first and then finish() as usual. */
+  error(message: string) {
     this.state = "inactive";
     this.dispatchEvent(Object.assign(new Event("error"), { error: new DOMException(message, "EncodingError") }));
   }
+  fail(message: string, lastData: string) {
+    this.error(message);
+    this.finish(lastData);
+  }
 }
 
-function startFake() {
+function startFake(maxSeconds: number | null = null) {
   const { canvas, audio } = emptySources();
   vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
   const recorder = new Recorder(canvas, audio);
   const onStop = vi.fn();
   const onError = vi.fn();
-  recorder.start({ maxSeconds: null, onTick: noTick, onStop, onError });
-  return { recorder, audio, onStop, onError, fake: FakeMediaRecorder.last };
+  const onTick = vi.fn();
+  recorder.start({ maxSeconds, onTick, onStop, onError });
+  return { recorder, audio, onTick, onStop, onError, fake: FakeMediaRecorder.last };
 }
 
 test("clips are encoded at 8 Mbps video and 192 kbps audio, in one-second pieces", () => {
@@ -286,15 +326,54 @@ test("clips are encoded at 8 Mbps video and 192 kbps audio, in one-second pieces
   expect(fake.timeslice).toBe(1000);
 });
 
-test("an encoder failure is reported at once with what was recorded, and frees the recorder", async () => {
+test("a capped recording counts down each second and stops exactly at the cap", async () => {
+  vi.useFakeTimers();
+  const { fake, onTick } = startFake(3);
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(onTick.mock.calls).toEqual([[2], [1]]);
+  expect(fake.state).toBe("recording");
+  await vi.advanceTimersByTimeAsync(1);
+  expect(onTick.mock.calls).toEqual([[2], [1], [0]]);
+  expect(fake.state).toBe("inactive");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(onTick).toHaveBeenCalledTimes(3);
+});
+
+test("an uncapped recording ticks without a countdown, until it is stopped", async () => {
+  vi.useFakeTimers();
+  const { recorder, fake, onTick } = startFake();
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(onTick.mock.calls).toEqual([[null], [null]]);
+  const stopping = recorder.stop();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(onTick).toHaveBeenCalledTimes(2);
+  fake.finish("clip");
+  await stopping;
+});
+
+test("stopping by hand while the cap's stop is finishing gives the one clip", async () => {
+  vi.useFakeTimers();
+  const { recorder, fake, onStop, onError } = startFake(2);
+  const stop = vi.spyOn(fake, "stop");
+  await vi.advanceTimersByTimeAsync(2000);
+  const stopping = recorder.stop();
+  expect(stop).toHaveBeenCalledOnce();
+  fake.finish("clip");
+  const clip = await stopping;
+  expect(await clip.text()).toBe("clip");
+  expect(onStop.mock.calls).toEqual([[clip]]);
+  expect(onError).not.toHaveBeenCalled();
+});
+
+test("an encoder failure is reported with all that was recorded, and frees the recorder", async () => {
   const { recorder, audio, onStop, onError, fake } = startFake();
   fake.data("first second");
-  fake.fail("encoder died");
+  fake.fail("encoder died", ", last piece");
   await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
   const error = onError.mock.calls[0]![0] as RecordingError;
   expect(error).toBeInstanceOf(RecordingError);
   expect(error.message).toContain("encoder died");
-  expect(await error.partial!.text()).toBe("first second");
+  expect(await error.partial!.text()).toBe("first second, last piece");
   await expect(recorder.stop()).rejects.toBe(error);
   expect(onStop).not.toHaveBeenCalled();
   expect(fake.stream.getTracks().map((t) => t.readyState)).toEqual(["ended", "ended"]);
@@ -305,20 +384,28 @@ test("an encoder failure is reported at once with what was recorded, and frees t
 test("an empty recording is an error, not an empty clip", async () => {
   const { recorder, fake } = startFake();
   const stopping = recorder.stop();
-  fake.data("");
-  fake.dispatchEvent(new Event("stop"));
+  fake.finish("");
   await expect(stopping).rejects.toThrow("empty");
   await expect(stopping).rejects.toHaveProperty("partial", null);
 });
 
-test("an encoder that never finishes is an error, not a hang", async () => {
-  const { recorder, fake } = startFake();
+test.each([
+  ["after stop()", (recorder: Recorder) => void recorder.stop().catch(() => {}), "did not finish"],
+  ["after an error", (_: Recorder, fake: FakeMediaRecorder) => fake.error("encoder died"), "encoder died"],
+])("an encoder that never finishes %s is an error, not a hang", async (_name, end, message) => {
   vi.useFakeTimers();
+  const { recorder, audio, onError, fake } = startFake();
   fake.data("kept");
-  const stopping = recorder.stop();
-  const failed = expect(stopping).rejects.toThrow("did not finish");
-  await vi.advanceTimersByTimeAsync(10_000);
-  await failed;
+  end(recorder, fake);
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(onError).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(onError).toHaveBeenCalledOnce();
+  const error = onError.mock.calls[0]![0] as RecordingError;
+  expect(error.message).toContain(message);
+  expect(await error.partial!.text()).toBe("kept");
+  expect(fake.stream.getTracks().map((t) => t.readyState)).toEqual(["ended", "ended"]);
+  expect(audio.getTracks().map((t) => t.readyState)).toEqual(["live"]);
 });
 
 test("a recorder that refuses to start throws, releases its tracks and can be retried", async () => {

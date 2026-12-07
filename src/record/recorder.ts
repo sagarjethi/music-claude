@@ -1,6 +1,7 @@
 /** Most shareable first: H.264 + AAC in MP4 plays everywhere, WebM is the fallback. */
 const MIME_TYPES = [
   "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+  // For Safari versions that record MP4 but reject the explicit codec string above.
   "video/mp4",
   "video/webm;codecs=vp9,opus",
   "video/webm;codecs=vp8,opus",
@@ -43,7 +44,7 @@ export interface RecordOptions {
 
 /** Why a recording gave no clip. */
 export class RecordingError extends Error {
-  /** The pieces handed over before the failure, so the end is missing; null when there were none. */
+  /** Everything the encoder delivered, so the end may be missing; null when that was nothing. */
   readonly partial: Blob | null;
 
   constructor(message: string, partial: Blob | null) {
@@ -65,8 +66,6 @@ interface Session {
  * A recording ends by stop(), by the `maxSeconds` cap or by a failure. However it ends, exactly one of
  * `onStop(blob)` and `onError(error)` is called, and stop() settles with that same blob or error, also when it is
  * called afterwards. So a caller can do everything in the callbacks and use stop() only to end the clip.
- *
- * The audio context behind the tap must be running: a suspended one gives the encoder no audio to write.
  */
 export class Recorder {
   private readonly canvas: HTMLCanvasElement;
@@ -82,7 +81,10 @@ export class Recorder {
     return recordingUnsupportedReason() === null;
   }
 
-  /** Starts a new clip. Throws when one is still being recorded or finished, or when recording cannot start. */
+  /**
+   * Starts a new clip. Throws when one is still being recorded or finished, or when recording cannot start.
+   * The audio context behind the tap must be running: a suspended one gives an empty or near-empty clip.
+   */
   start(opts: RecordOptions): void {
     const { maxSeconds } = opts;
     if (this.session && !this.session.settled) throw new Error("Recorder: already recording");
@@ -127,8 +129,9 @@ function startSession(canvas: HTMLCanvasElement, audio: MediaStream, opts: Recor
   const clip = () => new Blob(chunks, { type: mimeType.split(";")[0] });
   const { promise: result, resolve, reject } = withResolvers<Blob>();
   let finishTimer = 0;
+  let failure: string | null = null;
 
-  const settle = (failure: string | null) => {
+  const settle = () => {
     if (session.settled) return;
     session.settled = true;
     stopClock();
@@ -142,17 +145,22 @@ function startSession(canvas: HTMLCanvasElement, audio: MediaStream, opts: Recor
   const requestStop = () => {
     if (session.settled || finishTimer) return;
     stopClock();
-    finishTimer = window.setTimeout(() => settle("The recording did not finish."), FINISH_TIMEOUT_MS);
-    // Already inactive when the browser ended the recording itself; its stop event is then on the way.
+    finishTimer = window.setTimeout(() => {
+      failure ??= "The recording did not finish.";
+      settle();
+    }, FINISH_TIMEOUT_MS);
+    // Already inactive when the browser ended the recording itself, as after an error; its stop event is on the way.
     if (recorder.state !== "inactive") recorder.stop();
   };
 
   const session: Session = { result, settled: false, requestStop };
   recorder.addEventListener("dataavailable", (e) => chunks.push(e.data));
-  recorder.addEventListener("stop", () => settle(null));
+  recorder.addEventListener("stop", settle);
   recorder.addEventListener("error", (e) => {
     const cause = (e as Event & { error?: DOMException }).error;
-    settle(`The recording failed: ${cause?.message || cause?.name || "unknown error"}`);
+    failure ??= `The recording failed: ${cause?.message || cause?.name || "unknown error"}`;
+    // Not settled yet: the browser still delivers what the encoder holds, often most of an MP4, and then stops.
+    requestStop();
   });
   const stopClock = startClock(opts, requestStop);
   void result.then(

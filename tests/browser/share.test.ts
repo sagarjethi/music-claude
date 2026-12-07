@@ -46,8 +46,11 @@ test("the clip goes to the share sheet as a file with the text", async () => {
   expect(downloads).toEqual([]);
 });
 
-test("closing the share sheet is a cancel, not a download", async () => {
-  shareSheet(() => Promise.reject(new DOMException("closed", "AbortError")));
+test.each([
+  ["closing the share sheet", "AbortError"],
+  ["asking again while a share is open", "InvalidStateError"],
+])("%s is a cancel, not a download", async (_name, error) => {
+  shareSheet(() => Promise.reject(new DOMException("no", error)));
   expect(await shareOrDownload(clip, "airtaal", "")).toBe("cancelled");
   expect(downloads).toEqual([]);
 });

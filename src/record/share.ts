@@ -1,6 +1,6 @@
 /**
  * Opens the share sheet with the clip, or downloads it when the browser cannot share files or refuses to.
- * "cancelled" means the user closed the share sheet, so nothing was saved.
+ * "cancelled" means the user closed the share sheet, or one was already open, so nothing was saved.
  * Call it directly from a click: sharing needs the user gesture. The file extension follows the clip's type.
  */
 export async function shareOrDownload(
@@ -18,7 +18,9 @@ export async function shareOrDownload(
       await navigator.share({ files, text });
       return "shared";
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
+      // InvalidStateError: a share is already open, and that one still has the clip.
+      const name = error instanceof DOMException ? error.name : "";
+      if (name === "AbortError" || name === "InvalidStateError") return "cancelled";
       // Any other failure, such as NotAllowedError, must not cost the user the clip.
     }
   }

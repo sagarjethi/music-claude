@@ -376,6 +376,18 @@ test("a preview that opens in a hidden tab stays silent until the tab is back", 
   await expect.poll(state).toEqual([true, true]);
   await setHidden(page, false);
   await expect.poll(state).toEqual([false, true]);
+
+  // Paused by hand, left, back: it stays paused. Played by hand, left again: it must stop all the same.
+  await video.evaluate((v: HTMLVideoElement) => v.pause());
+  await setHidden(page, true);
+  await setHidden(page, false);
+  await expect.poll(state).toEqual([true, true]);
+  const from = await video.evaluate((v: HTMLVideoElement) => v.play().then(() => v.currentTime));
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).not.toBe(from);
+  await setHidden(page, true);
+  expect(await state()).toEqual([true, true]);
+  await setHidden(page, false);
+  await expect.poll(state).toEqual([false, true]);
 });
 
 test("a camera picture the browser paused plays again when the tab is back", async ({ page }) => {

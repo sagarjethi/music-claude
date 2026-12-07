@@ -109,11 +109,11 @@ function play(video: HTMLVideoElement, url: string, signal: AbortSignal): void {
     () => {
       if (!document.hidden) {
         if (wanted) go();
-      } else if (wanted) {
-        // A clip the player paused themselves stays paused.
-        if (started) wanted = !video.paused;
-        video.pause();
+        return;
       }
+      // A clip the player paused stays paused when they are back, one they played goes on.
+      if (started) wanted = !video.paused;
+      video.pause();
     },
     { signal },
   );

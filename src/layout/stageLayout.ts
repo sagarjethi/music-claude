@@ -57,8 +57,11 @@ const MAX_SHOULDERS = 230;
 const HIP_DROP = 0.49 / 0.36;
 const HIP_SPREAD = 0.22 / 0.36;
 const ARM = 0.56 / 0.36;
-/** A close player's drums come within this much of the arm, so they are played with bent elbows. */
-const CLOSE_REACH = 0.85;
+/**
+ * A close player's drums come within this much of the arm, about waist height, so they are played with bent elbows.
+ * A hand held forward looks higher to a camera below it, so drums further down are out of reach over a low phone.
+ */
+const CLOSE_REACH = 0.7;
 /** The inner zones begin this far above a head's centre, in head widths. A wrist that gets there can play them. */
 const INNER_EDGE = 0.2;
 
@@ -230,16 +233,65 @@ export class HipLine {
   }
 }
 
+/**
+ * Below this shoulder width, in stage pixels, the player is too far away for ordinary strikes. The detector's
+ * thresholds are shares of the picture's height, so a strike of 20 cm and 2.5 m/s shrinks below them with distance. At
+ * 30 fps 98 percent or more of them sound on either drum from this width on, and fewer than 90 percent on the dayan a
+ * few pixels below it, for laptops of 70 and 78 degrees and a phone (simulated, tests/unit/reach.test.ts). That is
+ * about 2.0 m from a 70 degree laptop and 1.25 m from an upright phone. Derive it again whenever the strike thresholds in gestures/config.ts change.
+ */
+export const MIN_SHOULDERS = 437;
+
+/** Part of the arm's length a hand in front of the body covers in the picture while it plays. */
+const PLAYING_REACH = 0.9;
+/** How much of every head the hand has to get to. In a normal place it is nearly all, over a phone on the floor a third or less. */
+const MIN_HEAD_SHARE = 0.5;
+/** Head points tried along each half axis. */
+const HEAD_STEPS = 5;
+/** A player less than this far from the middle, in stage pixels, is not told to move there. */
+const OFF_CENTRE = 80;
+/** Shoulder joints from the ears: they are 0.36 m apart and 0.18 m below ears 0.15 m apart. */
+const SHOULDERS_PER_EARS = 0.36 / 0.15;
+const DROP_PER_EARS = 0.18 / 0.15;
+
 /** What of a player is where it has to be to play. */
 export interface Fit {
   head: boolean;
   shoulders: boolean;
-  /** Every playable instrument is there, below the shoulders and within reach. */
+  /** Every playable instrument is there, below the shoulders, with a real share of its head within reach. */
   instruments: boolean;
+  /** Something of that is wrong, and standing in the middle of the picture would put all of it right. */
+  offCentre: boolean;
+  /** In stage pixels, 0 when the shoulders are not seen. See MIN_SHOULDERS. */
+  shoulderWidth: number;
 }
 
-/** Judges whether the player fits the stage, in the stage pixels a viewer sees, not in camera coordinates. */
-export function fitOf(f: BodyFrame, layout: Layout, t: Template, view: StageView): Fit {
+/**
+ * The share of an instrument's head that the hand gets to. The arm is as long as the body says, and shorter up and
+ * down by as much as the trunk looks shorter than it is, which a camera far below or above the player does.
+ */
+function headShare(body: Body, inst: InstrumentPlacement, e: Layout[string]): number {
+  const across = PLAYING_REACH * body.arm;
+  const trunk = (mid(body.hips.l, body.hips.r).y - mid(body.shoulders.l, body.shoulders.r).y) / (HIP_DROP * body.width);
+  const down = across * Math.min(1, Math.max(0.01, trunk));
+  const head = innermostFirst(inst).at(-1)!.shape;
+  let reached = 0;
+  let total = 0;
+  for (let i = -HEAD_STEPS; i <= HEAD_STEPS; i++) {
+    for (let j = -HEAD_STEPS; j <= HEAD_STEPS; j++) {
+      if (Math.hypot(i, j) > HEAD_STEPS) continue;
+      total++;
+      const x = e.center.x + (head.cx + (head.rx * i) / HEAD_STEPS) * e.scale;
+      const y = e.center.y + (head.cy + (head.ry * j) / HEAD_STEPS) * e.scale;
+      if (playingShoulders(body, inst).some((s) => inEllipse(x - s.x, y - s.y, across, down))) reached++;
+    }
+  }
+  return reached / total;
+}
+
+type Parts = Pick<Fit, "head" | "shoulders" | "instruments">;
+
+function partsOf(f: BodyFrame, layout: Layout, t: Template, view: StageView): Parts {
   const onStage = (p: Vec2 | undefined): boolean => {
     if (!p) return false;
     const { x, y } = toStage(p, view);
@@ -256,8 +308,49 @@ export function fitOf(f: BodyFrame, layout: Layout, t: Template, view: StageView
         const e = layout[inst.id];
         if (!e || e.alpha < MIN_HITTABLE_ALPHA) return false;
         const below = playingShoulders(body, inst).every((s) => e.center.y - inst.rim.ry * e.scale > s.y);
-        return below && reachTo(body, inst, e.center, e.scale) <= body.arm + 1;
+        return below && headShare(body, inst, e) >= MIN_HEAD_SHARE;
       }),
+  };
+}
+
+const allOf = (p: Parts): boolean => p.head && p.shoulders && p.instruments;
+
+/**
+ * The frame with the player moved to the middle of the picture; null when they are there or cannot be seen. The
+ * tracker gives no shoulders when one is out of the picture; then they are guessed from the head.
+ */
+function inTheMiddle(f: BodyFrame, view: StageView): BodyFrame | null {
+  if (!f.head) return null;
+  let shoulders = f.shoulders;
+  if (!shoulders) {
+    const nose = toStage(f.head.nose, view);
+    const l = toStage(f.head.leftEar, view);
+    const r = toStage(f.head.rightEar, view);
+    const ears = Math.hypot(r.x - l.x, r.y - l.y);
+    const half = (ears * SHOULDERS_PER_EARS) / 2;
+    const y = mid(l, r).y + ears * DROP_PER_EARS;
+    shoulders = { l: fromStage({ x: nose.x - half, y }, view), r: fromStage({ x: nose.x + half, y }, view) };
+  }
+  const middle = mid(shoulders.l, shoulders.r);
+  if (Math.abs(toStage(middle, view).x - view.width / 2) < OFF_CENTRE) return null;
+  const move = (p: Vec2): Vec2 => ({ x: p.x + 0.5 - middle.x, y: p.y });
+  const movePair = (p: { l: Vec2; r: Vec2 }) => ({ l: move(p.l), r: move(p.r) });
+  return {
+    ...f,
+    head: { nose: move(f.head.nose), leftEar: move(f.head.leftEar), rightEar: move(f.head.rightEar) },
+    shoulders: movePair(shoulders),
+    ...(f.hips ? { hips: movePair(f.hips) } : {}),
+  };
+}
+
+/** Judges whether the player fits the stage, in the stage pixels a viewer sees, not in camera coordinates. */
+export function fitOf(f: BodyFrame, layout: Layout, t: Template, view: StageView): Fit {
+  const parts = partsOf(f, layout, t, view);
+  const moved = allOf(parts) ? null : inTheMiddle(f, view);
+  return {
+    ...parts,
+    offCentre: !!moved && allOf(partsOf(moved, computeLayout(moved, t, null, view), t, view)),
+    shoulderWidth: bodyOnStage(f, view)?.width ?? 0,
   };
 }
 

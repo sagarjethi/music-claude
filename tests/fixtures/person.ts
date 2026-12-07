@@ -15,6 +15,8 @@ export interface Camera {
 const RAD = Math.PI / 180;
 /** A laptop's 16:9 webcam, 70 degrees wide. */
 export const LAPTOP: Camera = { aspect: 16 / 9, height: (d) => (2 * d * Math.tan(35 * RAD) * 9) / 16 };
+/** A wider webcam, 78 degrees. */
+export const WIDE_LAPTOP: Camera = { aspect: 16 / 9, height: (d) => (2 * d * Math.tan(39 * RAD) * 9) / 16 };
 /** A phone's front camera held upright, 65 degrees along its long side. */
 export const PHONE: Camera = { aspect: 9 / 16, height: (d) => 2 * d * Math.tan(32.5 * RAD) };
 

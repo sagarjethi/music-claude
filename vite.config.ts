@@ -3,8 +3,8 @@ import { defineConfig, type Plugin } from "vite";
 
 const root = import.meta.dirname;
 
-/** Clean URLs in dev and preview, matching the rewrites in vercel.json (/play, /gallery, /credits). */
-const PAGES: Record<string, string> = { "/play": "/play.html", "/gallery": "/gallery.html", "/credits": "/credits.html" };
+/** Clean URLs in dev and preview, matching the rewrites in vercel.json (/play, /gallery, /studio, /credits). */
+const PAGES: Record<string, string> = { "/play": "/play.html", "/gallery": "/gallery.html", "/studio": "/studio.html", "/credits": "/credits.html" };
 function cleanUrls(): Plugin {
   const rewrite = (req: { url?: string }) => {
     const [path = "", query] = (req.url ?? "").split("?");
@@ -28,6 +28,7 @@ export default defineConfig({
         main: resolve(root, "index.html"),
         play: resolve(root, "play.html"),
         gallery: resolve(root, "gallery.html"),
+        studio: resolve(root, "studio.html"),
       },
     },
   },

@@ -12,5 +12,5 @@ test("baithak stage, a player's Dha landing on Sam", async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto("/?stage&t=10.92");
   await page.waitForFunction(() => document.documentElement.dataset.stage === "ready", null, { timeout: 90_000 });
-  await expect(page).toHaveScreenshot("baithak-dha-on-sam.png", { maxDiffPixelRatio: 0.02 });
+  await expect(page).toHaveScreenshot("baithak-dha-on-sam.png", { maxDiffPixelRatio: 0.02, timeout: 30_000 });
 });

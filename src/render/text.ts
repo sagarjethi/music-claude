@@ -1,5 +1,6 @@
 import { Color, LinearSRGBColorSpace, MeshBasicMaterial, type Mesh } from "three";
 import { Text, preloadFont } from "troika-three-text";
+import { APP_NAME } from "../brand";
 import { FLAT, assetUrl } from "./assets";
 import { BOL_CHARS, TALA_CHARS, shape } from "./devanagari";
 
@@ -183,11 +184,11 @@ function loadCanvasFonts(): Promise<void> {
  * glyph generation.
  */
 export function preloadFonts(): Promise<void> {
-  const latin = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:%!";
+  const latin = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 .,:%!-";
   const load = (role: FontRole, characters: string) =>
     new Promise<void>((done) => preloadFont({ font: fontUrl(role), characters, sdfGlyphSize: SDF_GLYPH_SIZE }, () => done()));
   return Promise.all([
-    load("display", BOL_CHARS + TALA_CHARS + "AirTaal"),
+    load("display", BOL_CHARS + TALA_CHARS + APP_NAME),
     load("ui", latin),
     load("uiHeavy", latin),
     loadCanvasFonts(),

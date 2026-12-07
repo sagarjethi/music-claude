@@ -182,18 +182,27 @@ describe("GestureEngine spread", () => {
 });
 
 describe("GestureEngine presence", () => {
+  it("emits presence true on the first frame with a person", () => {
+    const presence = ofType(run([...seq(0, 500, () => ({ present: false })), ...seq(500, 500, () => ({}))]), "presence");
+    expect(presence).toEqual([{ type: "presence", present: true, t: expect.closeTo(500, 0) }]);
+  });
+
+  it("reports nothing while nobody has appeared yet", () => {
+    expect(ofType(run(seq(0, 5000, () => ({ present: false }))), "presence")).toHaveLength(0);
+  });
+
   it("emits presence false once after 2 s without a person, then true when they return", () => {
     const frames = [...seq(0, 500, () => ({})), ...seq(500, 4000, () => ({ present: false })), ...seq(4500, 500, () => ({}))];
     const presence = ofType(run(frames), "presence");
-    expect(presence.map((p) => p.present)).toEqual([false, true]);
+    expect(presence.map((p) => p.present)).toEqual([true, false, true]);
     // 2 s after the last frame with a person (466.7 ms).
-    expect(presence[0]?.t).toBeGreaterThanOrEqual(2466);
-    expect(presence[0]?.t).toBeLessThan(2500);
+    expect(presence[1]?.t).toBeGreaterThanOrEqual(2466);
+    expect(presence[1]?.t).toBeLessThan(2500);
   });
 
   it("does not report absence for a dropout shorter than 2 s", () => {
     const frames = [...seq(0, 500, () => ({})), ...seq(500, 1500, () => ({ present: false })), ...seq(2000, 500, () => ({}))];
-    expect(ofType(run(frames), "presence")).toHaveLength(0);
+    expect(ofType(run(frames), "presence").map((p) => p.present)).toEqual([true]);
   });
 });
 
@@ -302,9 +311,9 @@ describe("GestureEngine head gestures", () => {
 });
 
 describe("GestureEngine idle", () => {
-  it("emits nothing but the initial intensity level for the idle fixture", () => {
+  it("emits nothing but the initial presence and intensity level for the idle fixture", () => {
     const intents = run(fixture("idle"));
-    expect(intents.map((i) => i.type)).toEqual(["intensity"]);
+    expect(intents.map((i) => i.type)).toEqual(["presence", "intensity"]);
   });
 });
 
@@ -375,6 +384,7 @@ describe("GestureEngine review fixes", () => {
     ];
     const intents = run(frames).filter((i) => i.type === "spread" || i.type === "presence");
     expect(intents.map((i) => (i.type === "spread" ? `spread ${i.on}` : `presence ${(i as { present: boolean }).present}`))).toEqual([
+      "presence true",
       "spread true",
       "presence false",
       "spread false",

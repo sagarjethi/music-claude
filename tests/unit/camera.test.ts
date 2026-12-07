@@ -14,7 +14,8 @@ describe("openCamera", () => {
     ["SecurityError", "denied"],
     ["NotFoundError", "notFound"],
     ["OverconstrainedError", "notFound"],
-    ["NotReadableError", "other"],
+    ["NotReadableError", "busy"],
+    ["AbortError", "other"],
   ])("rejects %s as CameraError kind %s", async (name, kind) => {
     stubGetUserMedia(() => Promise.reject(domError(name)));
     const err = await openCamera().catch((e: unknown) => e);

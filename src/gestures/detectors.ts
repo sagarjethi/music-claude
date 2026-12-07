@@ -227,8 +227,9 @@ export class GestureEngine {
   private readonly lastWrist: { l?: { p: Vec2; t: number }; r?: { p: Vec2; t: number } } = {};
   private level?: Level;
   private spread = false;
-  private lastPresentT?: number;
-  private absent = false;
+  private lastPresentT = -Infinity;
+  /** Nobody is there until the first frame with a person, which therefore reports presence. */
+  private absent = true;
   private stopped = false;
   private readonly fist: Hold = { fired: false };
   private readonly resume: Hold = { fired: false };
@@ -292,7 +293,6 @@ export class GestureEngine {
       }
       return;
     }
-    this.lastPresentT ??= f.t;
     if (!this.absent && f.t - this.lastPresentT >= this.cfg.absenceMs) {
       this.absent = true;
       out.push({ type: "presence", present: false, t: f.t });

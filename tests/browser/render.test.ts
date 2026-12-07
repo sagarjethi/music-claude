@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NoteEvent } from "../../src/engine/noteEvents";
 import type { GridPos } from "../../src/engine/tala";
 import { DEFAULT_STAGE, computeLayout, hitTest, toStage, type StageView } from "../../src/layout/stageLayout";
+import { APP_HOST } from "../../src/brand";
 import { forgetArt, loadArt } from "../../src/render/assets";
 import { Stage } from "../../src/render/stage";
+import { textOf, textReady, type SdfText } from "../../src/render/text";
 import { BAITHAK } from "../../src/templates/baithak";
 import type { BodyFrame, Vec2 } from "../../src/tracking/bodyFrame";
 
@@ -62,6 +64,29 @@ describe("Stage", () => {
     expect(s.debug.reactionScale("baya")).toBe(1);
     expect(s.debug.bolLabels()).toContain("Na");
     expect(s.debug.bolLabels()).toContain("ना");
+  }, 60_000);
+
+  it("draws the watermark, the real address included, inside its place at the top left", async () => {
+    const s = await baithakStage();
+    s.update(FRAME, computeLayout(FRAME, BAITHAK, null, s.view), POS, 1.0);
+    // Everything the HUD writes left of the tala ring.
+    const texts: SdfText[] = [];
+    s.scene.traverse((o) => {
+      if ("fontSize" in o && o.position.x >= 60 && o.position.x < 300 && o.position.y < 420) texts.push(o as SdfText);
+    });
+    await Promise.all(texts.map(textReady));
+    const lines = texts.filter((t) => t.outlineWidth > 0).sort((a, b) => a.position.y - b.position.y);
+    expect(lines.map(textOf).join("")).toBe(`AirTaal${APP_HOST}`);
+    for (const t of texts) {
+      const [minX, minY, maxX, maxY] = t.textRenderInfo!.visibleBounds;
+      // The place of the watermark in the visual spec (section 5), in stage pixels with y down.
+      expect(t.position.x + minX).toBeGreaterThanOrEqual(60);
+      expect(t.position.x + maxX).toBeLessThanOrEqual(330);
+      expect(t.position.y - maxY).toBeGreaterThanOrEqual(262);
+      expect(t.position.y - minY).toBeLessThanOrEqual(370);
+      // Nothing smaller survives a feed thumbnail.
+      expect(t.fontSize).toBeGreaterThanOrEqual(26);
+    }
   }, 60_000);
 
   it("draws a hand where the hit test finds it, for a 4:3 camera as for a 16:9 one", async () => {

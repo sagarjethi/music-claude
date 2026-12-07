@@ -13,6 +13,10 @@
       "destination": "/gallery.html"
     },
     {
+      "source": "/studio",
+      "destination": "/studio.html"
+    },
+    {
       "source": "/credits",
       "destination": "/credits.html"
     }

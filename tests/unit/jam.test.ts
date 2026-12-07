@@ -353,6 +353,17 @@ test("the drone starts when the person appears, before any nod or strike", () =>
   expect(backing(r)).toEqual([]);
 });
 
+test("a nod or strike after the person appeared does not start the drone again", () => {
+  const r = rig();
+  r.jam.handle({ type: "presence", present: true, t: 0 }, 1);
+  r.jam.handle({ type: "strike", hand: "r", at: { x: 0, y: 0 }, open: true, strength: 1, t: 0 }, 2);
+  r.jam.handle({ type: "nod", t: 0 }, 3);
+  r.advance(20);
+  expect(r.drone).toEqual([["start", 1]]);
+  expect(r.gain("drone", 20)).toBe(1);
+  expect(backing(r).length).toBeGreaterThan(0);
+});
+
 test("stop mutes everything at the first uncommitted beat and resume brings the drone straight back", () => {
   const r = rig();
   r.jam.handle({ type: "nod", t: 0 }, 1);

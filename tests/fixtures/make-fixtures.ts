@@ -64,27 +64,27 @@ function poseResult(p: Pose, jitter: () => number): PoseLandmarkerResult {
   return { landmarks: [lms], worldLandmarks: [] } as unknown as PoseLandmarkerResult;
 }
 
-function handLandmarks(wrist: Vec2, side: "l" | "r", jitter: () => number): NormalizedLandmark[] {
-  const flip = side === "l" ? -1 : 1; // the left hand is the right hand's mirror image
-  return HAND_OFFSETS.map((o) => raw({ x: wrist.x + flip * o.x, y: wrist.y + o.y }, jitter));
+function handLandmarks(wrist: Vec2, side: "l" | "r", jitter: () => number, size: number): NormalizedLandmark[] {
+  const flip = side === "l" ? -size : size; // the left hand is the right hand's mirror image
+  return HAND_OFFSETS.map((o) => raw({ x: wrist.x + flip * o.x, y: wrist.y + size * o.y }, jitter));
 }
 
-function handResult(p: Pose, jitter: () => number): HandLandmarkerResult {
+function handResult(p: Pose, jitter: () => number, size: number): HandLandmarkerResult {
   // MediaPipe labels hands as if the image were a selfie: on the raw frame the user's right hand is "Left".
   const cats = [
     [{ categoryName: "Left", displayName: "Left", score: 0.97, index: 0 }],
     [{ categoryName: "Right", displayName: "Right", score: 0.96, index: 1 }],
   ];
   return {
-    landmarks: [handLandmarks(p.rWrist, "r", jitter), handLandmarks(p.lWrist, "l", jitter)],
+    landmarks: [handLandmarks(p.rWrist, "r", jitter, size), handLandmarks(p.lWrist, "l", jitter, size)],
     worldLandmarks: [],
     handedness: cats,
     handednesses: cats,
   };
 }
 
-function frame(t: number, p: Pose, jitter: () => number): BodyFrame {
-  return toBodyFrame(t, poseResult(p, jitter), handResult(p, jitter));
+function frame(t: number, p: Pose, jitter: () => number, handSize = 1): BodyFrame {
+  return toBodyFrame(t, poseResult(p, jitter), handResult(p, jitter, handSize));
 }
 
 const ts = (k: number) => Math.round(k * DT * 1000) / 1000;
@@ -111,6 +111,59 @@ export function makeIdle(): BodyFrame[] {
   return out;
 }
 
+/** A 1080 x 1920 stage pixel in the mirrored 16:9 camera picture that covers the stage. */
+const fromStage = (x: number, y: number): Vec2 => ({ x: 0.5 + (x - 540) / ((1920 * 16) / 9), y: y / 1920 });
+
+/** The reference player of docs/design/visual-design.md (section 5), far enough back to fit the 9:16 stage. */
+const PLAYER: typeof BODY = {
+  nose: fromStage(540, 655),
+  leftEar: fromStage(504, 648),
+  rightEar: fromStage(576, 648),
+  lShoulder: fromStage(446, 800),
+  rShoulder: fromStage(634, 800),
+  lHip: fromStage(482, 1090),
+  rHip: fromStage(598, 1090),
+};
+/** A beat at 90 bpm, in frames. */
+const BEAT_FRAMES = 20;
+const JAM_BEATS = 4;
+/** The loop starts here, with the right hand up, so the first strike has frames before it to fall from. */
+const JAM_LEAD_IN = 16;
+const DRUM_Y = 1150;
+const LIFT = 270;
+/** Where the right hand lands on each beat: twice on the dayan's rim (Na), twice on its middle ring (Tin). */
+const R_X = [873, 873, 837, 837] as const;
+
+/** How far up a hand is `k` frames into its stroke: down in 4 frames, resting on the drum for 4, up again in 7. */
+function liftAt(k: number): number {
+  if (k < 4) return LIFT * (1 - (k / 4) ** 2);
+  if (k < 8) return 0;
+  return LIFT * (1 - Math.cos((Math.PI * Math.min(7, k - 8)) / 7)) * 0.5;
+}
+
+/**
+ * Four beats of playing at 90 bpm that loop without a seam: the right hand strikes the dayan on every beat and
+ * the left hand the baya half a beat after the first and the third.
+ */
+export function makeJam(): BodyFrame[] {
+  const still = () => 0;
+  const out: BodyFrame[] = [];
+  const total = BEAT_FRAMES * JAM_BEATS;
+  for (let n = 0; n < total; n++) {
+    const k = (n + JAM_LEAD_IN) % total;
+    const beat = Math.floor(k / BEAT_FRAMES);
+    const inBeat = k % BEAT_FRAMES;
+    // The hand moves sideways while it is up, over the last frames of the beat.
+    const across = Math.max(0, (inBeat - 15) / 5);
+    const x = R_X[beat]! + (R_X[(beat + 1) % JAM_BEATS]! - R_X[beat]!) * across;
+    const left = (k + BEAT_FRAMES * 1.5) % (BEAT_FRAMES * 2);
+    const rWrist = fromStage(x, DRUM_Y - liftAt(inBeat));
+    const lWrist = fromStage(300, DRUM_Y - liftAt(left));
+    out.push(frame(ts(n), { ...PLAYER, lWrist, rWrist }, still, 0.3));
+  }
+  return out;
+}
+
 /** One frame per line, numbers rounded to 4 decimals. */
 export function serialize(frames: BodyFrame[]): string {
   const round = (_k: string, v: unknown) => (typeof v === "number" ? Math.round(v * 1e4) / 1e4 : v);
@@ -122,5 +175,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const dir = new URL("./bodyframes/", import.meta.url);
   writeFileSync(new URL("strike-right.json", dir), serialize(makeStrikeRight()));
   writeFileSync(new URL("idle.json", dir), serialize(makeIdle()));
+  writeFileSync(new URL("jam.json", dir), serialize(makeJam()));
   console.log("wrote", dir.pathname);
 }

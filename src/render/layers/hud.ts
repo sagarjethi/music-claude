@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry, Mesh, PlaneGeometry, ShaderMaterial, type Scene, type Texture } from "three";
+import { APP_HOST, APP_NAME } from "../../brand";
 import { PREMULTIPLIED, artMaterial, canvasTexture } from "../assets";
 import { TALA_NAMES } from "../devanagari";
 import { rgb } from "../math";
@@ -18,8 +19,9 @@ export interface HudState {
   playalong?: { streak: number; accuracy: number; judgments: Judgment[] };
 }
 
-const APP_NAME = "AirTaal";
-const APP_URL = "airtaal.app";
+/** The address under the wordmark. One too long for the watermark's 270 units breaks at its first dot. */
+const ADDRESS = APP_HOST.length > 20 ? [APP_HOST.slice(0, APP_HOST.indexOf(".")), APP_HOST.slice(APP_HOST.indexOf("."))] : [APP_HOST];
+const ADDRESS_SIZE = 26;
 /** Right edge of the tala block and the diyas (visual spec, section 5). */
 const RIGHT = 1014;
 const DIYA_Y = 418;
@@ -122,9 +124,12 @@ export class Hud {
     // down and right, so it still reads at thumbnail size.
     const size = 66;
     const offset = size * 0.055;
-    this.text(APP_NAME, 66 + offset, 322 + offset, { role: "display", size, color: palette.accent, align: "left", renderOrder: order });
-    this.text(APP_NAME, 66, 322, { role: "display", size, color: palette.text, align: "left", outline: size * 0.04, renderOrder: order + 1 });
-    this.text(APP_URL, 68, 362, { role: "ui", size: 27, color: palette.light, align: "left", outline: 3.5, renderOrder: order + 2 });
+    this.text(APP_NAME, 66 + offset, 313 + offset, { role: "display", size, color: palette.accent, align: "left", renderOrder: order });
+    this.text(APP_NAME, 66, 313, { role: "display", size, color: palette.text, align: "left", outline: size * 0.04, renderOrder: order + 1 });
+    ADDRESS.forEach((line, i) => {
+      const y = 339 + i * ADDRESS_SIZE;
+      this.text(line, 68, y, { role: "ui", size: ADDRESS_SIZE, color: palette.light, align: "left", outline: 3.5, renderOrder: order + 2 });
+    });
 
     const [devanagari, latin] = TALA_NAMES[template.tala] ?? ["", template.tala];
     this.text(devanagari, RIGHT, 320, { role: "display", size: 56, color: palette.text, align: "right", outline: 56 * 0.08, renderOrder: order + 3 });

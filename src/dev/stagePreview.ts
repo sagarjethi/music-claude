@@ -93,7 +93,7 @@ function playHands(frame: BodyFrame, layout: Layout | null, now: number): BodyFr
 }
 
 /** Draws a plain figure where the fixture's body is, as the unmirrored 16:9 picture a camera would give. */
-function drawStandIn(g: CanvasRenderingContext2D, f: BodyFrame): void {
+export function drawStandIn(g: CanvasRenderingContext2D, f: BodyFrame): void {
   const { width, height } = g.canvas;
   g.setTransform(1, 0, 0, 1, 0, 0);
   const room = g.createLinearGradient(0, 0, 0, height);

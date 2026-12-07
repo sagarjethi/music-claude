@@ -73,7 +73,7 @@ export class JamMode {
   private readonly droneActive = new Timeline<boolean>(true);
   /** True once the person has appeared (a presence, nod or strike intent). */
   private readonly droneStarted = new Timeline<boolean>(false);
-  /** The gesture detector reports no presence at start, only changes, so the person is assumed present. */
+  /** Assumed until told otherwise: nothing sounds before a presence, nod or strike intent, which all need a person. */
   private readonly present = new Timeline<boolean>(true);
   private readonly spread = new Timeline<boolean>(false);
   /** The pending or last tihai: [from, sam] during which it replaces the theka. */

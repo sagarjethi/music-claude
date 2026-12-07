@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { GestureEngine } from "../../src/gestures/detectors";
+import { computeLayout, hitTest, toStage, DEFAULT_STAGE } from "../../src/layout/stageLayout";
+import { BAITHAK } from "../../src/templates/baithak";
 import type { BodyFrame } from "../../src/tracking/bodyFrame";
-import { makeIdle, makeStrikeRight, serialize } from "../fixtures/make-fixtures";
+import { makeIdle, makeJam, makeStrikeRight, serialize } from "../fixtures/make-fixtures";
 
 const load = (name: string): BodyFrame[] =>
   JSON.parse(readFileSync(new URL(`../fixtures/bodyframes/${name}`, import.meta.url), "utf8")) as BodyFrame[];
@@ -10,6 +13,28 @@ describe("bodyframe fixtures", () => {
   it("are up to date with make-fixtures (run npm run fixtures)", () => {
     expect(readFileSync(new URL("../fixtures/bodyframes/strike-right.json", import.meta.url), "utf8")).toBe(serialize(makeStrikeRight()));
     expect(readFileSync(new URL("../fixtures/bodyframes/idle.json", import.meta.url), "utf8")).toBe(serialize(makeIdle()));
+    expect(readFileSync(new URL("../fixtures/bodyframes/jam.json", import.meta.url), "utf8")).toBe(serialize(makeJam()));
+  });
+
+  it("jam: a player who fits the stage strikes both drums, also when looped", () => {
+    const frames = load("jam.json");
+    const period = frames.at(-1)!.t - frames[0]!.t + 1000 / 30;
+    const gestures = new GestureEngine();
+    const hits: string[] = [];
+    for (let loop = 0; loop < 2; loop++) {
+      for (const f of frames) {
+        const layout = computeLayout(f, BAITHAK, null);
+        for (const i of gestures.update({ ...f, t: f.t + loop * period })) {
+          expect(["tihai", "stop", "nod", "tilt"]).not.toContain(i.type);
+          if (i.type !== "strike") continue;
+          const hit = hitTest(toStage(i.at, DEFAULT_STAGE), layout, BAITHAK);
+          hits.push(hit ? `${hit.instrument} ${hit.zone.stroke}` : "miss");
+        }
+      }
+    }
+    const once = ["dayan na", "dayan tin", "baya ge", "dayan tin", "dayan na", "baya ge"];
+    // The last strike of a loop is confirmed by the first frames of the next one.
+    expect(hits).toEqual([...once, ...once.slice(0, -1)]);
   });
 
   it("strike-right: the right wrist drops from chest to the right hip fast, at 30 fps", () => {

@@ -28,6 +28,8 @@ export interface InstrumentPlacement {
   scale: number;
   /** Art pixels (SVG user units) per instrument-local unit, so the renderer draws the art at layout scale / artUnit. */
   artUnit: number;
+  /** Half the width and height of the head as drawn, gold edge included, in instrument-local units. The zones lie inside it. */
+  rim: { rx: number; ry: number };
   zones: Zone[];
   voice: string;
   playable: boolean;

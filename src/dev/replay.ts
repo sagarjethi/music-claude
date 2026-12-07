@@ -38,6 +38,7 @@ export async function openReplaySource(name: string): Promise<BodySource> {
         });
       await play();
     },
+    wake: () => undefined,
     stop() {
       loops++;
       tracker.stop();

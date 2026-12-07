@@ -6,7 +6,10 @@
  */
 import { pathToFileURL } from "node:url";
 import type { HandLandmarkerResult, NormalizedLandmark, PoseLandmarkerResult } from "@mediapipe/tasks-vision";
+import { computeLayout, fromStage } from "../../src/layout/stageLayout.ts";
+import { BAITHAK } from "../../src/templates/baithak.ts";
 import { toBodyFrame, type BodyFrame, type Vec2 } from "../../src/tracking/bodyFrame.ts";
+import { LAPTOP, stand, viewOf } from "./person.ts";
 
 const FPS = 30;
 const DT = 1000 / FPS;
@@ -111,28 +114,20 @@ export function makeIdle(): BodyFrame[] {
   return out;
 }
 
-/** A 1080 x 1920 stage pixel in the mirrored 16:9 camera picture that covers the stage. */
-const fromStage = (x: number, y: number): Vec2 => ({ x: 0.5 + (x - 540) / ((1920 * 16) / 9), y: y / 1920 });
+/** Where the jam player stands: at a laptop, close enough that the drums are held inside the play area. */
+export const JAM_DISTANCE = 1.3;
 
-/** The reference player of docs/design/visual-design.md (section 5), far enough back to fit the 9:16 stage. */
-const PLAYER: typeof BODY = {
-  nose: fromStage(540, 655),
-  leftEar: fromStage(504, 648),
-  rightEar: fromStage(576, 648),
-  lShoulder: fromStage(446, 800),
-  rShoulder: fromStage(634, 800),
-  lHip: fromStage(482, 1090),
-  rHip: fromStage(598, 1090),
-};
 /** A beat at 90 bpm, in frames. */
 const BEAT_FRAMES = 20;
 const JAM_BEATS = 4;
 /** The loop starts here, with the right hand up, so the first strike has frames before it to fall from. */
 const JAM_LEAD_IN = 16;
-const DRUM_Y = 1150;
+/** How high a hand lifts between strokes, in stage pixels: 14 cm for this player. */
 const LIFT = 270;
-/** Where the right hand lands on each beat: twice on the dayan's rim (Na), twice on its middle ring (Tin). */
-const R_X = [873, 873, 837, 837] as const;
+/** Where the right hand lands on each beat, in head widths from the dayan's centre: Na on the rim, Tin on the ring inside it. */
+const R_LANDS = [0.43, 0.43, 0.285, 0.285] as const;
+/** Where the left hand lands on the baya: on the open skin, outside the black spot. */
+const L_LANDS = -0.16;
 
 /** How far up a hand is `k` frames into its stroke: down in 4 frames, resting on the drum for 4, up again in 7. */
 function liftAt(k: number): number {
@@ -148,6 +143,20 @@ function liftAt(k: number): number {
 export function makeJam(): BodyFrame[] {
   const still = () => 0;
   const out: BodyFrame[] = [];
+  const person = stand(LAPTOP, JAM_DISTANCE);
+  const view = viewOf(LAPTOP);
+  const { baya, dayan } = computeLayout(person, BAITHAK, null, view);
+  const { nose, leftEar, rightEar } = person.head!;
+  const player: typeof BODY = {
+    nose,
+    leftEar,
+    rightEar,
+    lShoulder: person.shoulders!.l,
+    rShoulder: person.shoulders!.r,
+    lHip: person.hips!.l,
+    rHip: person.hips!.r,
+  };
+  const handSize = (player.rShoulder.x - player.lShoulder.x) / (BODY.rShoulder.x - BODY.lShoulder.x);
   const total = BEAT_FRAMES * JAM_BEATS;
   for (let n = 0; n < total; n++) {
     const k = (n + JAM_LEAD_IN) % total;
@@ -155,11 +164,11 @@ export function makeJam(): BodyFrame[] {
     const inBeat = k % BEAT_FRAMES;
     // The hand moves sideways while it is up, over the last frames of the beat.
     const across = Math.max(0, (inBeat - 15) / 5);
-    const x = R_X[beat]! + (R_X[(beat + 1) % JAM_BEATS]! - R_X[beat]!) * across;
+    const lands = R_LANDS[beat]! + (R_LANDS[(beat + 1) % JAM_BEATS]! - R_LANDS[beat]!) * across;
     const left = (k + BEAT_FRAMES * 1.5) % (BEAT_FRAMES * 2);
-    const rWrist = fromStage(x, DRUM_Y - liftAt(inBeat));
-    const lWrist = fromStage(300, DRUM_Y - liftAt(left));
-    out.push(frame(ts(n), { ...PLAYER, lWrist, rWrist }, still, 0.3));
+    const rWrist = fromStage({ x: dayan!.center.x + lands * dayan!.scale, y: dayan!.center.y - liftAt(inBeat) }, view);
+    const lWrist = fromStage({ x: baya!.center.x + L_LANDS * baya!.scale, y: baya!.center.y - liftAt(left) }, view);
+    out.push(frame(ts(n), { ...player, lWrist, rWrist }, still, handSize));
   }
   return out;
 }

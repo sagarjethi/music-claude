@@ -71,7 +71,9 @@ export function openPreview(host: HTMLElement, opts: { clip: Blob; note?: string
   };
   action("retake").onclick = () => dialog.close();
 
+  const closed = new AbortController();
   const release = () => {
+    closed.abort();
     dialog.removeEventListener("close", retake);
     video.pause();
     video.removeAttribute("src");
@@ -87,13 +89,35 @@ export function openPreview(host: HTMLElement, opts: { clip: Blob; note?: string
   host.append(dialog);
   dialog.showModal();
   (share.hidden ? download : share).focus();
-  play(video, url);
+  play(video, url, closed.signal);
   return { close: release };
 }
 
-/** Plays the clip from the start. Where the browser wants a tap first, the video's own controls are there for it. */
-function play(video: HTMLVideoElement, url: string): void {
-  const go = () => void video.play().catch(() => undefined);
+/**
+ * Plays the clip from the start, but never in a hidden page: it waits for the page to be seen, pauses when it is left
+ * and goes on when it is back. Where the browser wants a tap first, the video's own controls are there for it.
+ */
+function play(video: HTMLVideoElement, url: string, signal: AbortSignal): void {
+  let wanted = false;
+  let started = false;
+  const go = () => {
+    wanted = true;
+    if (!document.hidden && !signal.aborted) video.play().catch(() => undefined);
+  };
+  document.addEventListener(
+    "visibilitychange",
+    () => {
+      if (!document.hidden) {
+        if (wanted) go();
+      } else if (wanted) {
+        // A clip the player paused themselves stays paused.
+        if (started) wanted = !video.paused;
+        video.pause();
+      }
+    },
+    { signal },
+  );
+  video.addEventListener("playing", () => (started = true), { signal });
   video.addEventListener(
     "loadedmetadata",
     () => {

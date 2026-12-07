@@ -6,6 +6,7 @@ import { createFraming } from "./ui/framing";
 import { isPlayable, openPreview } from "./ui/preview";
 import { createRecordButton, type RecordState } from "./ui/recordButton";
 import { createStartScreen } from "./ui/startScreen";
+import { createWakeLock } from "./ui/wakeLock";
 import "./ui/styles.css";
 
 export interface AppOptions {
@@ -93,7 +94,7 @@ export function startApp(root: HTMLElement, opts: AppOptions = {}): { destroy():
         return module.openCameraSource();
       },
       onStep: start.stepDone,
-      onFrame: framing.see,
+      onFit: framing.see,
       onNote(e) {
         if (e.source === "player") framing.played();
         if (!debug) return;
@@ -157,6 +158,7 @@ function createLiveControls(app: HTMLElement, session: Session, fail: (e: Sessio
   const toast = part(el, ".at-toast");
   const gate = part<HTMLButtonElement>(el, ".at-gate");
   const ended = new AbortController();
+  const awake = createWakeLock();
   const recorder = session.recorder;
   const unsupported = recordingUnsupportedReason() ?? (recorder ? null : "This browser cannot record the sound.");
 
@@ -190,8 +192,10 @@ function createLiveControls(app: HTMLElement, session: Session, fail: (e: Sessio
     if (document.hidden) return false;
     const running = await session.resumeAudio();
     if (ended.signal.aborted || state === "preview") return false;
-    // The tab may have been left while waiting; coming back tries again.
-    if (!document.hidden) gate.hidden = running;
+    // The tab may have been left while waiting; coming back tries again. While a clip is made nothing may cover the
+    // dock, and the gate goes up after it, in backToLive.
+    if (running) gate.hidden = true;
+    else if (!document.hidden && state !== "recording" && state !== "saving") gate.hidden = false;
     return running;
   }
 
@@ -273,17 +277,19 @@ function createLiveControls(app: HTMLElement, session: Session, fail: (e: Sessio
     state = "preview";
     session.setRecording(null);
     session.pause();
+    awake.release();
     gate.hidden = true;
     preview = openPreview(app, { clip, ...(note ? { note } : {}), onRetake: backToLive });
   }
 
   function backToLive(): void {
-    const paused = state === "preview";
     preview = null;
     set({ type: "idle" });
     session.setRecording(null);
     if (heldFailure) return fail(takeFailure()!);
-    if (paused) void session.resume().then(() => ensureAudio());
+    awake.hold();
+    // Coming back to the tab starts the sound again.
+    if (!document.hidden) void session.resume().then(() => ensureAudio());
   }
 
   function takeFailure(): SessionError | null {
@@ -292,32 +298,45 @@ function createLiveControls(app: HTMLElement, session: Session, fail: (e: Sessio
     return e;
   }
 
+  /** The stage or the sound cannot go on for now: a countdown is called off, and a clip ends here, not in a freeze. */
+  function interrupted(): void {
+    cancelCountdown();
+    if (state === "recording") stop();
+  }
+
   document.addEventListener(
     "visibilitychange",
     () => {
       if (document.hidden) {
-        cancelCountdown();
-        // A hidden tab draws nothing, so the clip ends here rather than freezing.
-        if (state === "recording") stop();
+        interrupted();
         session.suspendAudio();
-      } else if (state !== "preview") void ensureAudio();
+        return;
+      }
+      session.wakePicture();
+      if (state !== "preview") void ensureAudio();
     },
     { signal: ended.signal },
   );
-  void ensureAudio();
+  awake.hold();
+  // The tab may have been left while the stage was loading.
+  if (document.hidden) session.suspendAudio();
+  else void ensureAudio();
 
   return {
     el,
-    audioStopped: () => void (state !== "preview" && ensureAudio()),
+    audioStopped() {
+      interrupted();
+      if (state !== "preview") void ensureAudio();
+    },
     holdFailure(e) {
-      cancelCountdown();
-      if (state !== "recording" && state !== "saving" && state !== "preview") return false;
+      interrupted();
+      if (state !== "saving" && state !== "preview") return false;
       heldFailure ??= e;
-      if (state === "recording") stop();
       return true;
     },
     destroy() {
       ended.abort();
+      awake.release();
       countdown?.abort();
       clearTimeout(toastTimer);
       preview?.close();

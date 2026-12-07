@@ -31,7 +31,6 @@ const STEPS: [StartStep, string][] = [
 
 export interface StartScreen {
   el: HTMLElement;
-  show(): void;
   hide(): void;
   showLoading(): void;
   stepDone(step: StartStep): void;
@@ -101,7 +100,6 @@ export function createStartScreen(opts: {
 
   return {
     el,
-    show: () => setState("ready"),
     hide: () => void (el.hidden = true),
     showLoading() {
       for (const [step] of STEPS) open.add(step);

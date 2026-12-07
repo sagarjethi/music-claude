@@ -31,11 +31,71 @@ export function toStage(p: Vec2, view: StageView): Vec2 {
   return { x: (view.width - w) / 2 + p.x * w, y: (view.height - k) / 2 + p.y * k };
 }
 
+/** The inverse of toStage. */
+export function fromStage(p: Vec2, view: StageView): Vec2 {
+  const k = Math.max(view.width / view.videoAspect, view.height);
+  const w = view.videoAspect * k;
+  return { x: (p.x - (view.width - w) / 2) / w, y: (p.y - (view.height - k) / 2) / k };
+}
+
+/**
+ * Where playable heads may be: the part of the stage no platform covers (visual spec, section 5). The drum bodies
+ * below may hang out of it.
+ */
+const PLAY_AREA = { left: 60, right: 930, top: 250, bottom: 1500 };
+/** Clear stage between two neighbouring heads. */
+const HEAD_GAP = 24;
+/** Shoulder width of the visual spec's reference player, in stage pixels. Up to it everything sits as painted. */
+const REF_SHOULDERS = 188;
+/** Instruments stop growing at this shoulder width, so that a pair fits the play area with room to move. */
+const MAX_SHOULDERS = 230;
+
+/**
+ * Adult proportions between joint centres, in shoulder widths (0.36 m): the hip line lies 0.49 m below the shoulder
+ * line, the hips are 0.22 m apart, and the wrist is 0.56 m from the shoulder on a straight arm.
+ */
+const HIP_DROP = 0.49 / 0.36;
+const HIP_SPREAD = 0.22 / 0.36;
+const ARM = 0.56 / 0.36;
+/** A close player's drums come within this much of the arm, so they are played with bent elbows. */
+const CLOSE_REACH = 0.85;
+/** The inner zones begin this far above a head's centre, in head widths. A wrist that gets there can play them. */
+const INNER_EDGE = 0.2;
+
 const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
-function anchorPoint(f: BodyFrame, anchor: Anchor): Vec2 | undefined {
-  const { hips, shoulders } = f;
-  if (!hips) return undefined;
+interface Body {
+  shoulders: { l: Vec2; r: Vec2 };
+  hips: { l: Vec2; r: Vec2 };
+  /** Shoulder width. */
+  width: number;
+  /** Shoulder to wrist with a straight arm. */
+  arm: number;
+}
+
+/** Hips for shoulders whose hips the camera does not show, from adult proportions. All in stage pixels. */
+function hipsBelow(shoulders: { l: Vec2; r: Vec2 }): { l: Vec2; r: Vec2 } {
+  const { l, r } = shoulders;
+  const c = mid(l, r);
+  const width = Math.hypot(r.x - l.x, r.y - l.y);
+  const y = c.y + HIP_DROP * width;
+  const half = ((r.x - l.x) / 2) * HIP_SPREAD;
+  return { l: { x: c.x - half, y }, r: { x: c.x + half, y } };
+}
+
+/** The body in stage pixels, with estimated hips when the frame has none; null without shoulders. */
+function bodyOnStage(f: BodyFrame, view: StageView): Body | null {
+  if (!f.shoulders) return null;
+  const shoulders = { l: toStage(f.shoulders.l, view), r: toStage(f.shoulders.r, view) };
+  const width = Math.hypot(shoulders.r.x - shoulders.l.x, shoulders.r.y - shoulders.l.y);
+  if (!(width > 0)) return null;
+  const hips = f.hips ? { l: toStage(f.hips.l, view), r: toStage(f.hips.r, view) } : hipsBelow(shoulders);
+  // Shoulders turned away from the camera look narrower, but the trunk keeps its length.
+  const drop = mid(hips.l, hips.r).y - mid(shoulders.l, shoulders.r).y;
+  return { shoulders, hips, width, arm: ARM * Math.max(width, drop / HIP_DROP) };
+}
+
+function anchorPoint({ hips, shoulders }: Body, anchor: Anchor): Vec2 {
   switch (anchor) {
     case "leftHip":
       return hips.l;
@@ -44,44 +104,161 @@ function anchorPoint(f: BodyFrame, anchor: Anchor): Vec2 | undefined {
     case "hipCenter":
       return mid(hips.l, hips.r);
     case "leftSide":
-      return shoulders ? mid(shoulders.l, hips.l) : undefined;
+      return mid(shoulders.l, hips.l);
     case "rightSide":
-      return shoulders ? mid(shoulders.r, hips.r) : undefined;
+      return mid(shoulders.r, hips.r);
+  }
+}
+
+/** The shoulder of the arm that plays an instrument, or both for one in the middle. */
+const playingShoulders = (body: Body, inst: InstrumentPlacement): Vec2[] =>
+  inst.anchor === "leftHip" || inst.anchor === "leftSide"
+    ? [body.shoulders.l]
+    : inst.anchor === "rightHip" || inst.anchor === "rightSide"
+      ? [body.shoulders.r]
+      : [body.shoulders.l, body.shoulders.r];
+
+/** How far the wrist has to go from its shoulder to the inner zones of a head at `center`. */
+function reachTo(body: Body, inst: InstrumentPlacement, center: Vec2, scale: number): number {
+  return Math.max(...playingShoulders(body, inst).map((s) => Math.hypot(center.x - s.x, center.y - INNER_EDGE * scale - s.y)));
+}
+
+/** Raises `center` toward the shoulders until the arm gets to the head, closer still for a player near the camera. */
+function withinReach(body: Body, inst: InstrumentPlacement, center: Vec2, scale: number): Vec2 {
+  const near = Math.min(1, Math.max(0, (body.width - REF_SHOULDERS) / (MAX_SHOULDERS - REF_SHOULDERS)));
+  const reach = body.arm * (1 + (CLOSE_REACH - 1) * near);
+  const far = reachTo(body, inst, center, scale);
+  if (far <= reach) return center;
+  const s = playingShoulders(body, inst).reduce((a, b) => mid(a, b));
+  const k = reach / far;
+  const edge = INNER_EDGE * scale;
+  return { x: s.x + (center.x - s.x) * k, y: s.y + (center.y - edge - s.y) * k + edge };
+}
+
+/** Moves playable heads into the play area, side by side in template order. They always fit: MAX_SHOULDERS sees to it. */
+function fitPlayArea(layout: Layout, playable: InstrumentPlacement[]): void {
+  const heads = playable.map((inst) => {
+    const e = layout[inst.id]!;
+    return { c: e.center, rx: inst.rim.rx * e.scale, ry: inst.rim.ry * e.scale };
+  });
+  let left = PLAY_AREA.left;
+  for (const h of heads) {
+    h.c.x = Math.max(h.c.x, left + h.rx);
+    h.c.y = Math.min(Math.max(h.c.y, PLAY_AREA.top + h.ry), PLAY_AREA.bottom - h.ry);
+    left = h.c.x + h.rx + HEAD_GAP;
+  }
+  let right = PLAY_AREA.right;
+  for (const h of heads.reverse()) {
+    h.c.x = Math.min(h.c.x, right - h.rx);
+    right = h.c.x - h.rx - HEAD_GAP;
   }
 }
 
 /**
- * Places each instrument at its body anchor in stage pixels, sized by the shoulder width in pixels. An
- * instrument whose anchor (or the shoulders) is missing keeps its previous place and fades by 0.1 per frame,
- * reaching exactly 0 after 10 frames; with no previous place it is left out.
+ * Places each instrument by the body in stage pixels, sized by the shoulder width. Hips out of the picture are
+ * estimated from the shoulders. Playable instruments stay within the arm's reach and their heads inside the play
+ * area, apart from each other, however near the player is. Without shoulders an instrument keeps its previous place
+ * and fades by 0.1 per frame, reaching exactly 0 after 10 frames; with no previous place it is left out.
  */
 export function computeLayout(f: BodyFrame, t: Template, prev: Layout | null, view: StageView = DEFAULT_STAGE): Layout {
   const layout: Layout = {};
-  let sw = 0;
-  if (f.shoulders) {
-    const l = toStage(f.shoulders.l, view);
-    const r = toStage(f.shoulders.r, view);
-    sw = Math.hypot(r.x - l.x, r.y - l.y);
-  }
-  for (const inst of t.instruments) {
-    const anchor = sw > 0 ? anchorPoint(f, inst.anchor) : undefined;
-    if (anchor) {
-      const a = toStage(anchor, view);
-      layout[inst.id] = {
-        center: { x: a.x + inst.offset.x * sw, y: a.y + inst.offset.y * sw },
-        scale: inst.scale * sw,
-        alpha: 1,
-      };
-      continue;
-    }
-    const last = prev?.[inst.id];
-    if (last) {
+  const body = bodyOnStage(f, view);
+  if (!body) {
+    for (const { id } of t.instruments) {
+      const last = prev?.[id];
+      if (!last) continue;
       // Snap to tenths so repeated subtraction lands on exactly 0 instead of drifting.
       const alpha = Math.max(0, Math.round((last.alpha - FADE_STEP) * 10) / 10);
-      layout[inst.id] = { center: { ...last.center }, scale: last.scale, alpha };
+      layout[id] = { center: { ...last.center }, scale: last.scale, alpha };
     }
+    return layout;
   }
+  const unit = Math.min(body.width, MAX_SHOULDERS);
+  for (const inst of t.instruments) {
+    const a = anchorPoint(body, inst.anchor);
+    const scale = inst.scale * unit;
+    const center = { x: a.x + inst.offset.x * unit, y: a.y + inst.offset.y * unit };
+    layout[inst.id] = { center: inst.playable ? withinReach(body, inst, center, scale) : center, scale, alpha: 1 };
+  }
+  fitPlayArea(layout, t.instruments.filter((i) => i.playable));
   return layout;
+}
+
+/** Over how long the anchor moves between seen and estimated hips, so the drums glide instead of jumping. */
+const HIP_BLEND_MS = 300;
+
+/**
+ * Gives every frame with shoulders a hip line that never jumps: the tracked hips, the estimate when they are missing,
+ * and a blend for 300 ms after one takes over from the other. Feed it every frame in time order, then lay out the
+ * frame it returns.
+ */
+export class HipLine {
+  private seen: boolean | null = null;
+  private switchedAt = -Infinity;
+  /** The last hips given out and the ones the running blend started from, as offsets from the estimate in shoulder widths. */
+  private last: { l: Vec2; r: Vec2 } = { l: { x: 0, y: 0 }, r: { x: 0, y: 0 } };
+  private from = this.last;
+
+  update(f: BodyFrame, view: StageView): BodyFrame {
+    const body = bodyOnStage(f, view);
+    if (!body) {
+      this.seen = null;
+      return f;
+    }
+    const seen = !!f.hips;
+    if (this.seen === null) this.switchedAt = -Infinity;
+    else if (seen !== this.seen) {
+      this.from = this.last;
+      this.switchedAt = f.t;
+    }
+    this.seen = seen;
+    const k = Math.min(1, (f.t - this.switchedAt) / HIP_BLEND_MS);
+    const estimate = hipsBelow(body.shoulders);
+    const blend = (side: "l" | "r"): Vec2 => {
+      const to = body.hips[side];
+      const est = estimate[side];
+      const from = this.from[side];
+      return {
+        x: from.x * (1 - k) + ((to.x - est.x) / body.width) * k,
+        y: from.y * (1 - k) + ((to.y - est.y) / body.width) * k,
+      };
+    };
+    this.last = { l: blend("l"), r: blend("r") };
+    const place = (side: "l" | "r"): Vec2 =>
+      fromStage({ x: estimate[side].x + this.last[side].x * body.width, y: estimate[side].y + this.last[side].y * body.width }, view);
+    return { ...f, hips: { l: place("l"), r: place("r") } };
+  }
+}
+
+/** What of a player is where it has to be to play. */
+export interface Fit {
+  head: boolean;
+  shoulders: boolean;
+  /** Every playable instrument is there, below the shoulders and within reach. */
+  instruments: boolean;
+}
+
+/** Judges whether the player fits the stage, in the stage pixels a viewer sees, not in camera coordinates. */
+export function fitOf(f: BodyFrame, layout: Layout, t: Template, view: StageView): Fit {
+  const onStage = (p: Vec2 | undefined): boolean => {
+    if (!p) return false;
+    const { x, y } = toStage(p, view);
+    return x >= 0 && x <= view.width && y >= 0 && y <= view.height;
+  };
+  const body = bodyOnStage(f, view);
+  return {
+    head: onStage(f.head?.nose),
+    shoulders: onStage(f.shoulders?.l) && onStage(f.shoulders?.r),
+    instruments:
+      !!body &&
+      t.instruments.every((inst) => {
+        if (!inst.playable) return true;
+        const e = layout[inst.id];
+        if (!e || e.alpha < MIN_HITTABLE_ALPHA) return false;
+        const below = playingShoulders(body, inst).every((s) => e.center.y - inst.rim.ry * e.scale > s.y);
+        return below && reachTo(body, inst, e.center, e.scale) <= body.arm + 1;
+      }),
+  };
 }
 
 const inEllipse = (x: number, y: number, rx: number, ry: number) => (x / rx) ** 2 + (y / ry) ** 2 <= 1;

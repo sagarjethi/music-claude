@@ -118,8 +118,10 @@ export function drawStandIn(g: CanvasRenderingContext2D, f: BodyFrame): void {
   const shR = at(f.shoulders.r);
   const hipL = at(f.hips.l);
   const hipR = at(f.hips.r);
+  // Limbs as thick as the body is wide: the numbers below are for the reference player's 188 px shoulders.
+  const size = Math.hypot(shR.x - shL.x, shR.y - shL.y) / 188;
   const line = (w: number, ...pts: Vec2[]) => {
-    g.lineWidth = w;
+    g.lineWidth = w * size;
     g.beginPath();
     pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y)));
     g.stroke();
@@ -131,8 +133,8 @@ export function drawStandIn(g: CanvasRenderingContext2D, f: BodyFrame): void {
   g.fillStyle = fill;
   g.lineCap = "round";
   g.lineJoin = "round";
-  line(66, hipL, { x: hipL.x - 12, y: 1300 }, { x: hipL.x - 20, y: 1530 });
-  line(66, hipR, { x: hipR.x + 12, y: 1300 }, { x: hipR.x + 20, y: 1530 });
+  line(66, hipL, { x: hipL.x - 12 * size, y: hipL.y + 210 * size }, { x: hipL.x - 20 * size, y: hipL.y + 440 * size });
+  line(66, hipR, { x: hipR.x + 12 * size, y: hipR.y + 210 * size }, { x: hipR.x + 20 * size, y: hipR.y + 440 * size });
   const joint = { x: 0, y: 0 };
   const arm = (sh: Vec2, wrist: Vec2 | undefined, side: -1 | 1) => {
     if (!wrist) return;
@@ -140,12 +142,12 @@ export function drawStandIn(g: CanvasRenderingContext2D, f: BodyFrame): void {
     elbow(sh.x, sh.y, w.x, w.y, side, joint);
     line(50, sh, joint, w);
     g.beginPath();
-    g.arc(w.x, w.y, 31, 0, Math.PI * 2);
+    g.arc(w.x, w.y, 31 * size, 0, Math.PI * 2);
     g.fill();
   };
   arm(shL, f.wrists.l, -1);
   arm(shR, f.wrists.r, 1);
-  g.lineWidth = 44;
+  g.lineWidth = 44 * size;
   g.beginPath();
   g.moveTo(shL.x, shL.y);
   g.lineTo(shR.x, shR.y);
@@ -154,9 +156,9 @@ export function drawStandIn(g: CanvasRenderingContext2D, f: BodyFrame): void {
   g.closePath();
   g.fill();
   g.stroke();
-  line(38, { x: head.x, y: shL.y - 58 }, head);
+  line(38, { x: head.x, y: shL.y - 58 * size }, head);
   g.beginPath();
-  g.arc(head.x, head.y, 64, 0, Math.PI * 2);
+  g.arc(head.x, head.y, 64 * size, 0, Math.PI * 2);
   g.fill();
 }
 

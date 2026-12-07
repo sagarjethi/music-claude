@@ -6,6 +6,8 @@ import type { Template, Zone } from "./types";
 // data-origin points: dayan (190, 110), baya (220, 124).
 const DAYAN_W = 2 * 133;
 const BAYA_W = 2 * 140;
+/** Half the 12 px gold keyline, which is drawn around the garland ring (#baya-gajra, #dayan-gajra) of each head. */
+const EDGE = 6;
 
 const DAYAN_ZONES: Zone[] = [
   {
@@ -82,6 +84,7 @@ export const BAITHAK: Template = {
       offset: { x: (BAYA_HEAD.x - REF_HIP_L_X) / REF_SHOULDER_W, y: (BAYA_HEAD.y - REF_HIP_Y) / REF_SHOULDER_W },
       scale: (ART_SCALE * BAYA_W) / REF_SHOULDER_W,
       artUnit: BAYA_W,
+      rim: { rx: (180 + EDGE) / BAYA_W, ry: (104 + EDGE) / BAYA_W },
       zones: BAYA_ZONES,
       voice: "tabla",
       playable: true,
@@ -93,6 +96,7 @@ export const BAITHAK: Template = {
       offset: { x: (DAYAN_HEAD.x - REF_HIP_R_X) / REF_SHOULDER_W, y: (DAYAN_HEAD.y - REF_HIP_Y) / REF_SHOULDER_W },
       scale: (ART_SCALE * DAYAN_W) / REF_SHOULDER_W,
       artUnit: DAYAN_W,
+      rim: { rx: (148 + EDGE) / DAYAN_W, ry: (88 + EDGE) / DAYAN_W },
       zones: DAYAN_ZONES,
       voice: "tabla",
       playable: true,

@@ -99,10 +99,9 @@
 .at-start__tabla { flex: 0 1 33cqw; min-height: 0; max-width: 100%; margin-top: -1cqw; object-fit: contain; }
 @keyframes at-turn { to { transform: rotate(360deg); } }
 
-.at-start__panel { display: grid; width: 100%; }
-/* All three states share one place, so the art above does not jump when they change. */
-.at-start__panel > div[hidden] { display: flex !important; visibility: hidden; }
-.at-start__panel > div { position: relative; grid-area: 1 / 1; display: flex; flex-direction: column; align-items: center; gap: max(10px, 2.4cqw); }
+.at-start__panel { width: 100%; }
+.at-start__loading, .at-start__error { padding-block: 2cqw 5cqw; }
+.at-start__panel > div { position: relative; display: flex; flex-direction: column; align-items: center; gap: max(10px, 2.4cqw); }
 .at-start__how { font-size: max(16px, 4.2cqw); text-wrap: balance; }
 .at-start__go { position: relative; width: min(100%, max(230px, 59cqw)); }
 /* One ring leaves the button on every other beat. */
@@ -135,10 +134,10 @@
 .at-mode small { font-size: 0.8em; color: var(--gold); }
 
 .at-templates { display: flex; justify-content: center; gap: 2cqw; }
-.at-template { position: relative; width: max(92px, 20cqw); cursor: pointer; }
-.at-template__arch { display: block; overflow: hidden; padding: 12% 12% 4%; border: 2px solid #6d6480; border-bottom: 0; border-radius: 50% 50% 0 0 / 46% 46% 0 0; background: #0b1040; }
+.at-template { position: relative; width: max(124px, 25cqw); cursor: pointer; }
+.at-template__arch { display: block; overflow: hidden; padding: 8% 22% 3%; border: 2px solid #6d6480; border-bottom: 0; border-radius: 50% 50% 0 0 / 46% 46% 0 0; background: #0b1040; }
 .at-template__arch i { display: block; aspect-ratio: 206 / 146; }
-.at-template__name { display: grid; padding: 3px 2px 4px; border: 2px solid #6d6480; border-top: 0; background: var(--ink); font-size: max(11px, 2cqw); line-height: 1.2; }
+.at-template__name { display: grid; padding: 3px 2px 4px; border: 2px solid #6d6480; border-top: 0; background: var(--ink); font-size: max(13px, 2.4cqw); line-height: 1.2; }
 .at-template__name [lang] { font: 400 1.25em/1.2 var(--display); color: var(--gold-high); }
 .at-template input:checked ~ span { border-color: var(--gold); }
 .at-template:has(:focus-visible) { outline: 3px solid var(--ivory); outline-offset: 4px; border-radius: 50% 50% 0 0 / 30% 30% 0 0; }
@@ -258,15 +257,20 @@
   .at-start__tabla { flex: 0 1 46cqh; }
   .at-start__panel { grid-area: 1 / 2 / 3 / 3; align-self: center; }
   .at-start__panel::before { inset: -3cqh -2cqw; border-radius: 24px; background: rgb(5 6 28 / 0.88); }
-  .at-start__panel > div { gap: 8px; justify-content: center; }
+  .at-start__panel > div { gap: 8px; padding: 0; }
   .at-start__how, .at-mode > span { font-size: 16px; }
   .at-start__privacy { font-size: 13px; }
   .at-primary { font-size: 19px !important; }
   .at-start__go, .at-start progress { width: 260px; }
   .at-start__error h2 { font-size: 26px; }
   .at-start__error p { font-size: 15px; }
-  .at-template { width: 100px; }
-  .at-template__name { font-size: 11px; }
+  .at-template { width: 124px; }
+  .at-template__name { font-size: 13px; }
+
+  /* The stage is small here and the sides are empty, so the controls stand beside it, clear of the player. */
+  .at-record__dock { left: calc(100% + 20px); right: auto; bottom: auto !important; top: 50%; width: 150px; translate: 0 -50%; }
+  .at-record__note { max-width: none; border-radius: 14px; }
+  .at-framing p { left: auto; right: calc(100% + 20px); bottom: auto; top: 50%; width: 150px; max-width: none; translate: 0 -50%; border-radius: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

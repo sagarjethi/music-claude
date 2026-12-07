@@ -1,4 +1,4 @@
-import type { BodyFrame } from "../tracking/bodyFrame";
+import type { Fit } from "../layout/stageLayout";
 import { fromMarkup, part, standBack } from "./dom";
 
 /** The player of the visual spec, in stage pixels, drawn as thick strokes. */
@@ -10,14 +10,14 @@ const FIGURE = `
   <path stroke-width="44" fill="var(--figure)" d="M446 800H634L598 1090H482Z"/>`;
 const FIGURE_TOP = 580;
 const FIGURE_BOTTOM = 1570;
-/** A body this long out of the picture brings the outline back. */
-const LOST_MS = 3000;
+/** A player who has not fitted for this long gets the outline back. */
+const LOST_MS = 1000;
 
 /**
- * Shows where to stand until the camera has the whole player: an outline that fills with gold from the feet up as
- * hips, shoulders and wrists are found. Then it says what to do, until the first strike sounds.
+ * Shows where to stand until the player fits the stage: an outline that fills with gold from the feet up as head,
+ * shoulders and drums find their place. Then it says what to do, until the first strike sounds. `t` is in ms.
  */
-export function createFraming(): { el: HTMLElement; see(f: BodyFrame): void; played(): void } {
+export function createFraming(): { el: HTMLElement; see(t: number, fit: Fit): void; played(): void } {
   const el = fromMarkup(`
     <div class="at-framing" data-state="stand">
       <svg viewBox="0 0 1080 1920" aria-hidden="true">
@@ -29,7 +29,7 @@ export function createFraming(): { el: HTMLElement; see(f: BodyFrame): void; pla
     </div>`);
   const line = part(el, "p");
   const fill = part<SVGRectElement>(el, "clipPath rect");
-  let seenAt = -Infinity;
+  let fittedAt = -Infinity;
   let hasPlayed = false;
   let shown = "";
 
@@ -49,12 +49,11 @@ export function createFraming(): { el: HTMLElement; see(f: BodyFrame): void; pla
 
   return {
     el,
-    see(f) {
-      const found = [f.hips, f.shoulders, f.wrists.l && f.wrists.r].filter(Boolean).length;
-      // Once framed, only the body counts: hands come and go while they play.
-      if (found === 3 || (shown !== "stand" && f.hips && f.shoulders)) seenAt = f.t;
-      if (f.t - seenAt > LOST_MS) {
-        setFill(found / 3);
+    see(t, fit) {
+      const right = [fit.head, fit.shoulders, fit.instruments].filter(Boolean).length;
+      if (right === 3) fittedAt = t;
+      if (t - fittedAt > LOST_MS) {
+        setFill(right / 3);
         show("stand", standBack());
       } else if (hasPlayed) show("done", "");
       else show("strike", "Strike the drums with your hands");

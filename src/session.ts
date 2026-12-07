@@ -3,7 +3,7 @@ import { AudioEngine } from "./engine/audioEngine";
 import type { NoteEvent } from "./engine/noteEvents";
 import { TALAS, posAt } from "./engine/tala";
 import { GestureEngine } from "./gestures/detectors";
-import { DEFAULT_STAGE, computeLayout, type Layout, type StageView } from "./layout/stageLayout";
+import { DEFAULT_STAGE, HipLine, computeLayout, fitOf, type Fit, type Layout, type StageView } from "./layout/stageLayout";
 import { JamMode } from "./modes/jam";
 import { Recorder } from "./record/recorder";
 import { Stage, type HudState } from "./render/stage";
@@ -43,6 +43,8 @@ export interface BodySource {
   aspect(): number;
   /** Starts tracking, or starts it again after stop(). `onError` is called when the source gives up for good. */
   start(onFrame: (f: BodyFrame) => void, onError: (e: SessionError) => void): Promise<void>;
+  /** Gets the picture moving again if the browser paused it, as some do when the tab is left. */
+  wake(): void;
   /** Stops tracking; the picture stays. */
   stop(): void;
   /** Stops tracking and lets go of the camera. */
@@ -62,6 +64,9 @@ export async function openCameraSource(): Promise<BodySource> {
       lost = onError;
       return tracker.start(video, onFrame, (e) => onError(new SessionError("trackingLost", e)));
     },
+    wake() {
+      if (video.paused) video.play().catch(() => undefined);
+    },
     stop: () => tracker.stop(),
     close() {
       lost = undefined;
@@ -80,7 +85,8 @@ export interface SessionOptions {
   template: Template;
   openSource: () => Promise<BodySource>;
   onStep: (done: StartStep) => void;
-  onFrame: (f: BodyFrame) => void;
+  /** Called for every tracked frame, with how the player fits the stage in it. `t` is the frame's time in ms. */
+  onFit: (t: number, fit: Fit) => void;
   onNote: (e: NoteEvent) => void;
   /** The audio stopped without being asked to, as when a call comes in on a phone. */
   onAudioStopped: () => void;
@@ -102,6 +108,7 @@ export class Session {
   /** One object for the whole session, shared with Jam mode, so a change of aspect reaches its hit tests. */
   private readonly view: StageView = { ...DEFAULT_STAGE };
   private readonly gestures = new GestureEngine();
+  private readonly hips = new HipLine();
   private hud: HudState = { mode: "jam", intensity: 1, recording: null };
   private source: BodySource | null = null;
   private stage: Stage | null = null;
@@ -178,6 +185,11 @@ export class Session {
   suspendAudio(): void {
     this.audioWanted = false;
     if (this.opts.ctx.state !== "closed") void this.opts.ctx.suspend().catch(() => undefined);
+  }
+
+  /** Call when the page is visible again. */
+  wakePicture(): void {
+    this.source?.wake();
   }
 
   /** Freezes the stage, the sound and the tracking, as while a clip is being watched. */
@@ -263,7 +275,10 @@ export class Session {
   private readonly onPictureLost = (): void => this.opts.onFailure(new SessionError("pictureLost"));
 
   private readonly onAudioState = (): void => {
-    if (this.audioWanted && this.opts.ctx.state !== "running") this.opts.onAudioStopped();
+    const running = this.opts.ctx.state === "running";
+    if (this.audioWanted && !running) this.opts.onAudioStopped();
+    // A start still under way when suspend() was called can win over it.
+    else if (!this.audioWanted && running) this.suspendAudio();
   };
 
   private readonly onBody = (f: BodyFrame): void => {
@@ -271,12 +286,12 @@ export class Session {
     if (!this.running || !stage || !source || !jam) return;
     this.followAspect(stage, source);
     this.frame = f;
-    this.layout = computeLayout(f, this.opts.template, this.layout, stage.view);
+    this.layout = computeLayout(this.hips.update(f, stage.view), this.opts.template, this.layout, stage.view);
     for (const intent of this.gestures.update(f)) {
       if (intent.type === "intensity") this.setHud({ intensity: intent.level });
       jam.handle(intent, this.opts.ctx.currentTime);
     }
-    this.opts.onFrame(f);
+    this.opts.onFit(f.t, fitOf(f, this.layout, this.opts.template, stage.view));
   };
 
   private followAspect(stage: Stage, source: BodySource): void {

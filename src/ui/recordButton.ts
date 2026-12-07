@@ -13,13 +13,15 @@ const DEVANAGARI = { 3: "३", 2: "२", 1: "१" } as const;
 const LABELS = { idle: "Record", countdown: "Cancel recording", recording: "Stop recording", saving: "Saving", unsupported: "" };
 const RING_LENGTH = 2 * Math.PI * 46;
 
+const clockTime = (seconds: number): string => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
 /** The record button with its countdown and timer. It lies over the canvas, so none of it is in the clip. */
 export function createRecordButton(onPress: () => void): { el: HTMLElement; set(state: RecordState): void } {
   const el = fromMarkup(`
     <div class="at-record">
       <div class="at-count" hidden><span lang="hi" aria-hidden="true"></span><b></b></div>
       <div class="at-record__dock">
-        <p class="at-record__time"><span role="timer" aria-label="Time left"></span></p>
+        <p class="at-record__time"><span role="timer" aria-label="Time recorded"></span></p>
         <p class="at-record__note" role="status"></p>
         <button type="button">
           <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="46"/><circle class="at-record__arc" cx="50" cy="50" r="46"/></svg>
@@ -56,7 +58,7 @@ export function createRecordButton(onPress: () => void): { el: HTMLElement; set(
 
     time.hidden = s.type !== "recording";
     if (s.type === "recording") {
-      clock.textContent = `0:${String(s.secondsLeft).padStart(2, "0")}`;
+      clock.textContent = `${clockTime(s.of - s.secondsLeft)} / ${clockTime(s.of)}`;
       // The arc runs a second ahead of the clock, and its one-second transition brings it there on time.
       const share = Math.min(1, (s.of - s.secondsLeft + 1) / s.of);
       arc.style.strokeDashoffset = String(RING_LENGTH * (1 - share));

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { GestureEngine } from "../../src/gestures/detectors";
 import { computeLayout, hitTest, toStage, DEFAULT_STAGE } from "../../src/layout/stageLayout";
 import { BAITHAK } from "../../src/templates/baithak";
-import type { BodyFrame } from "../../src/tracking/bodyFrame";
+import type { BodyFrame, Vec2 } from "../../src/tracking/bodyFrame";
 import { makeIdle, makeJam, makeStrikeRight, serialize } from "../fixtures/make-fixtures";
 
 const load = (name: string): BodyFrame[] =>
@@ -24,6 +24,12 @@ describe("bodyframe fixtures", () => {
     for (let loop = 0; loop < 2; loop++) {
       for (const f of frames) {
         const layout = computeLayout(f, BAITHAK, null);
+        // Real arms: no wrist is further from its shoulder than 0.56 m on shoulders 0.36 m apart.
+        const at = (p: Vec2) => toStage(p, DEFAULT_STAGE);
+        const span = (a: Vec2, b: Vec2) => Math.hypot(at(a).x - at(b).x, at(a).y - at(b).y);
+        for (const side of ["l", "r"] as const) {
+          expect(span(f.shoulders![side], f.wrists[side]!) / span(f.shoulders!.l, f.shoulders!.r)).toBeLessThan(0.56 / 0.36);
+        }
         for (const i of gestures.update({ ...f, t: f.t + loop * period })) {
           expect(["tihai", "stop", "nod", "tilt"]).not.toContain(i.type);
           if (i.type !== "strike") continue;

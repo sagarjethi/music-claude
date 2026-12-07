@@ -154,6 +154,9 @@ class Ribbons {
   }
 }
 
+/** Body scales between which the head ring fades out: around a near head it would run through the watermark and the tala name. */
+const RING_FULL = 1.5;
+const RING_GONE = 2;
 const TRAIL_S = 0.26;
 const HISTORY = 32;
 const TRAIL_POINTS = 24;
@@ -286,7 +289,7 @@ export class BodyLayer {
       new PlaneGeometry(300, 300),
       new ShaderMaterial({
         ...PREMULTIPLIED,
-        uniforms: { uBeat: { value: 0 }, uTime: { value: 0 }, uColor: { value: this.light } },
+        uniforms: { uBeat: { value: 0 }, uTime: { value: 0 }, uFade: { value: 1 }, uColor: { value: this.light } },
         vertexShader: /* glsl */ `
           varying vec2 vPos;
           void main() {
@@ -296,6 +299,7 @@ export class BodyLayer {
         fragmentShader: /* glsl */ `
           uniform float uBeat;
           uniform float uTime;
+          uniform float uFade;
           uniform vec3 uColor;
           varying vec2 vPos;
           void main() {
@@ -307,7 +311,7 @@ export class BodyLayer {
             float local = mod(a + sector * 0.5, sector) - sector * 0.5;
             vec2 q = r * vec2(cos(local), sin(local)) - vec2(dotR, 0.0);
             float dots = 1.0 - smoothstep(2.75, 4.25, length(q));
-            float alpha = max(ring, dots) * (0.55 + 0.4 * uBeat);
+            float alpha = max(ring, dots) * (0.55 + 0.4 * uBeat) * uFade;
             gl_FragColor = vec4(uColor * alpha, alpha);
           }`,
       }),
@@ -321,15 +325,17 @@ export class BodyLayer {
     const beat = expDecay(4, f.beatAge);
 
     // Head ring and the warm light behind the head.
-    this.headRing.visible = f.head.ok;
-    if (f.head.ok) {
-      const k = f.bodyScale;
+    const k = f.bodyScale;
+    const fade = clamp((RING_GONE - k) / (RING_GONE - RING_FULL));
+    this.headRing.visible = f.head.ok && fade > 0;
+    if (this.headRing.visible) {
       this.headRing.position.set(f.head.x, f.head.y, 0);
       this.headRing.scale.set(k, k, 1);
       const u = (this.headRing.material as ShaderMaterial).uniforms;
       u.uBeat!.value = beat;
       u.uTime!.value = f.reducedMotion ? 0 : f.now;
-      this.glow.add(f.head.x, f.head.y, (190 + 30 * beat) * k, this.light, 0.3 + 0.25 * beat);
+      u.uFade!.value = fade;
+      this.glow.add(f.head.x, f.head.y, (190 + 30 * beat) * k, this.light, (0.3 + 0.25 * beat) * fade);
     }
 
     this.arms.begin();

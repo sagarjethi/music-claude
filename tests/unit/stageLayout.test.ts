@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import type { BodyFrame, Vec2 } from "../../src/tracking/bodyFrame";
-import { DEFAULT_STAGE, computeLayout, hitTest, toStage, type Layout } from "../../src/layout/stageLayout";
+import { DEFAULT_STAGE, HipLine, computeLayout, hitTest, toStage, type Layout } from "../../src/layout/stageLayout";
 import { TEMPLATES } from "../../src/templates";
 import type { Template } from "../../src/templates";
 
@@ -24,10 +24,10 @@ function at(layout: Layout, id: string, lx: number, ly: number): Vec2 {
   return { x: e.center.x + lx * e.scale, y: e.center.y + ly * e.scale };
 }
 
-/** Runs `n` frames with the hips lost, starting from a fully tracked layout. */
+/** Runs `n` frames with the shoulders lost, starting from a fully tracked layout. */
 function lose(n: number): Layout {
   let layout = computeLayout(body(0.06), baithak, null);
-  for (let i = 0; i < n; i++) layout = computeLayout(body(0.06, { hips: false }), baithak, layout);
+  for (let i = 0; i < n; i++) layout = computeLayout(body(0.06, { shoulders: false }), baithak, layout);
   return layout;
 }
 
@@ -68,8 +68,8 @@ test("the reference player puts the tabla heads where the visual spec places the
 });
 
 test("scale tracks shoulder width: stepping back makes the drums smaller", () => {
-  const near = computeLayout(body(0.1), baithak, null);
-  const far = computeLayout(body(0.05), baithak, null);
+  const near = computeLayout(body(0.066), baithak, null);
+  const far = computeLayout(body(0.033), baithak, null);
   expect(far.dayan!.scale).toBeCloseTo(near.dayan!.scale / 2);
   expect(far.baya!.scale).toBeLessThan(near.baya!.scale);
 });
@@ -86,12 +86,59 @@ test("a tilted shoulder line gives the same shoulder width as a level one", () =
   expect(computeLayout(tilted, baithak, null).dayan!.scale).toBeCloseTo(level.dayan!.scale, 6);
 });
 
-test("missing hips keeps the previous centre at alpha 0.9, then keeps fading", () => {
-  const seen = computeLayout(body(0.06), baithak, null);
-  const lost = computeLayout(body(0.06, { hips: false }), baithak, seen);
-  expect(lost.dayan!.center).toEqual(seen.dayan!.center);
-  expect(lost.dayan!.alpha).toBe(0.9);
-  expect(computeLayout(body(0.06, { hips: false }), baithak, lost).baya!.alpha).toBe(0.8);
+test("close to the camera the drums stop growing", () => {
+  expect(computeLayout(body(0.2), baithak, null).dayan!.scale).toBe(computeLayout(body(0.1), baithak, null).dayan!.scale);
+});
+
+test("without hips the drums hang below the shoulders, where an adult's hips would put them", () => {
+  // Hips as far down and as wide as the estimate takes them to be, for a shoulder width of 0.06 * 3413.33 = 204.8.
+  const seen = body(0.06);
+  const y = 0.4 + (204.8 * (0.49 / 0.36)) / 1920;
+  const half = 0.03 * (0.22 / 0.36);
+  seen.hips = { l: { x: 0.5 - half, y }, r: { x: 0.5 + half, y } };
+  const guessed = computeLayout(body(0.06, { hips: false }), baithak, null);
+  const tracked = computeLayout(seen, baithak, null);
+  for (const id of ["baya", "dayan"]) {
+    expect(guessed[id]!.alpha).toBe(1);
+    expect(guessed[id]!.center.x).toBeCloseTo(tracked[id]!.center.x, 6);
+    expect(guessed[id]!.center.y).toBeCloseTo(tracked[id]!.center.y, 6);
+  }
+});
+
+test("a player at either edge still has both drums apart and in order", () => {
+  for (const x of [0.2, 0.35, 0.65, 0.8]) {
+    const f = body(0.12);
+    for (const pair of [f.shoulders!, f.hips!]) for (const p of [pair.l, pair.r]) p.x += x - 0.5;
+    const { baya, dayan } = computeLayout(f, baithak, null);
+    // Half the drawn heads, from tabla-pair.svg.
+    const [b, d] = [(186 / 280) * baya!.scale, (154 / 266) * dayan!.scale];
+    expect(baya!.center.x - b).toBeGreaterThanOrEqual(60 - 1e-6);
+    expect(dayan!.center.x - d).toBeGreaterThan(baya!.center.x + b);
+    expect(dayan!.center.x + d).toBeLessThanOrEqual(930 + 1e-6);
+  }
+});
+
+test("hips that come and go move the drums over 300 ms, never in one jump", () => {
+  const line = new HipLine();
+  const at = (t: number, hips: boolean) => computeLayout(line.update({ ...body(0.06, { hips }), t }, DEFAULT_STAGE), baithak, null).dayan!.center;
+  const ends = { seen: computeLayout(body(0.06), baithak, null).dayan!.center, guessed: computeLayout(body(0.06, { hips: false }), baithak, null).dayan!.center };
+  const travel = Math.hypot(ends.seen.x - ends.guessed.x, ends.seen.y - ends.guessed.y);
+  expect(travel).toBeGreaterThan(5);
+  let t = 0;
+  let last = at(t, true);
+  expect(last.y).toBeCloseTo(ends.seen.y, 6);
+  // Lost for half a second, back for a tenth, lost again, back for good.
+  for (const [until, hips] of [[500, false], [600, true], [700, false], [1200, true]] as const) {
+    while (t < until) {
+      t += 20;
+      const now = at(t, hips);
+      // 20 ms of a 300 ms blend is a fifteenth of the way.
+      expect(Math.hypot(now.x - last.x, now.y - last.y)).toBeLessThanOrEqual(travel / 15 + 0.01);
+      last = now;
+      if (t === 340 || t === 1020) expect(now.y).toBeCloseTo(hips ? ends.seen.y : ends.guessed.y, 6);
+    }
+  }
+  expect(last.y).toBeCloseTo(ends.seen.y, 6);
 });
 
 test("missing shoulders with hips present also keeps the previous place and fades", () => {
@@ -102,8 +149,8 @@ test("missing shoulders with hips present also keeps the previous place and fade
   expect(lost.baya!.alpha).toBe(0.9);
 });
 
-test("missing hips with no previous layout places nothing (no NaN)", () => {
-  expect(computeLayout(body(0.06, { hips: false }), baithak, null)).toEqual({});
+test("missing shoulders with no previous layout places nothing (no NaN)", () => {
+  expect(computeLayout(body(0.06, { shoulders: false }), baithak, null)).toEqual({});
 });
 
 test("after 10 lost frames alpha is exactly 0 and the drum cannot be hit", () => {

@@ -99,7 +99,8 @@ main { padding: 24px clamp(16px, 4vw, 40px) 64px; max-width: 1400px; margin: 0 a
   width: 100%;
   aspect-ratio: 9 / 16;
   background: #000;
-  object-fit: cover;
+  /* Clips can be tall or landscape; neither is cropped. */
+  object-fit: contain;
 }
 
 .skeleton {

@@ -109,3 +109,10 @@ Task 10: fix round 3/5 (5 addressed, 0 blocking; commits 6e117d1..6af8404)
 Task 10: complete (commits 51a2ec6..6af8404, review clean). MINIMUM DEMO reached at /studio.
 Task 10: minor (deferred): sideways sway within 0.9 m laptop / 0.5 m phone alternates back and middle (standing.ts:119); Raise line may misfire for wide hips + short trunk (standing.ts:116, check on real camera); hip flicker can cause 10-13 changes a minute.
 Still open: real person on a real camera, Safari, iOS, older laptop with tracking + recording.
+Live demo (/play), 2026-12-24: the stage is fluid. src/demo/stageSpec.ts picks a tall or a wide composition from the space available (9:16 to 2.7:1) and caps the pixels at 1080x1920 worth, so a wide screen costs no more to draw than a reel.
+Ruling: the stage shape is frozen while recording, and a clip has the shape that was on screen - Reel view gives 9:16 on any screen - cost: clips from laptops are landscape unless Reel view is on.
+Ruling: early hits wait at most half a sixteenth for the beat and late hits sound at once (src/demo/snap.ts) - a late hit held to the next slot feels like lag - cost: late hits are not corrected.
+Drum skins: src/demo/membrane.ts draws the vibration modes of a round skin (whole-number overtones for the tabla, Bessel ratios for the dhol) in slow motion; strike position and speed also set the brightness of the sound.
+The Playwright config uses the Mac GPU and 2 workers; software WebGL with 4 workers overloaded the machine.
+Checks: 518 unit and browser tests, 37 e2e tests (8 screen sizes in tests/e2e/play-views.spec.ts), lint, types and build pass. The camera test uses a fake camera.
+Still open for /play: a real person on a real camera, Safari, iOS, and landscape clips submitted to the gallery.

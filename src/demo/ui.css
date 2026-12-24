@@ -98,14 +98,65 @@
 .atui-cta:hover { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(255, 243, 214, 0.5) inset, 0 14px 36px rgba(242, 181, 68, 0.4); }
 .atui-cta:active { transform: translateY(1px); }
 .atui-cta:disabled, .atui-link-btn:disabled { opacity: 0.6; cursor: progress; transform: none; }
-.atui-start__perm { margin: 10px auto 0; max-width: 34em; font-size: 13.5px; line-height: 1.45; color: rgba(255, 243, 214, 0.72); }
 .atui-start__privacy { margin: 14px auto 0; max-width: 34em; font-size: 13px; line-height: 1.45; color: rgba(255, 243, 214, 0.62); }
-.atui-link-btn { margin-top: 14px; padding: 10px 16px; border: 1px solid var(--at-line); border-radius: 999px; background: transparent; font-weight: 600; font-size: 15px; transition: border-color 0.12s, background 0.12s; }
+.atui-link-btn { margin-top: 12px; padding: 10px 16px; border: 1px solid var(--at-line); border-radius: 999px; background: transparent; font-weight: 600; font-size: 15px; transition: border-color 0.12s, background 0.12s; }
 .atui-link-btn:hover { border-color: var(--at-gold); background: rgba(242, 181, 68, 0.1); }
 .atui-start__error { margin: 14px auto 0; padding: 10px 14px; max-width: 34em; border: 1px solid rgba(255, 122, 138, 0.6); border-radius: 12px; background: rgba(214, 40, 57, 0.16); color: #ffd3d8; font-size: 14.5px; line-height: 1.45; }
 .atui-start__nav { display: flex; justify-content: center; gap: 22px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--at-line); font-size: 14px; }
 .atui-start__nav a { color: rgba(255, 243, 214, 0.78); text-underline-offset: 3px; }
 .atui-start__nav a:hover { color: var(--at-gold); }
+
+/* Wide screens: what it is and the way in on the left, the three steps down the right. */
+@media (min-width: 900px) {
+  .atui-start { padding: 28px; }
+  .atui-start__panel {
+    width: min(1020px, 100%);
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    grid-template-areas: "head steps" "actions steps" "nav nav";
+    column-gap: 48px;
+    padding: 72px 64px 24px;
+    border-radius: 50% 50% 26px 26px / 96px 96px 26px 26px;
+  }
+  .atui-start__panel::before { border-radius: 50% 50% 19px 19px / 88px 88px 19px 19px; }
+  .atui-start__head { grid-area: head; align-self: end; }
+  .atui-start__actions { grid-area: actions; }
+  .atui-start__nav { grid-area: nav; }
+  .atui-start__lede { font-size: 18px; }
+  .atui-steps { grid-area: steps; grid-template-columns: 1fr; gap: 12px; margin: 0; align-content: center; }
+  .atui-step { display: grid; grid-template-columns: 84px 1fr; grid-template-rows: auto auto; column-gap: 18px; row-gap: 3px; align-items: center; text-align: left; padding: 16px 20px; border-radius: 16px; }
+  .atui-step svg { grid-row: 1 / 3; width: 84px; height: 74px; }
+  .atui-step__title { align-self: end; font-size: 20px; }
+  .atui-step__text { align-self: start; font-size: 15px; color: rgba(255, 243, 214, 0.8); }
+}
+@media (min-width: 900px) and (max-height: 640px) {
+  .atui-start { padding: 12px; }
+  .atui-start__panel { padding: 40px 48px 14px; }
+  .atui-start__title { font-size: 56px; }
+  .atui-step { padding: 8px 16px; }
+  .atui-step svg { width: 64px; height: 56px; }
+}
+
+/* A phone on its side: the same two columns, small enough that the buttons are on screen at once. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .atui-start { padding: 8px; }
+  .atui-start__panel { width: min(820px, 100%); display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); grid-template-areas: "head steps" "actions steps" "nav nav"; column-gap: 24px; padding: 18px 26px 10px; border-radius: 26px; }
+  .atui-start__panel::before { border-radius: 19px; inset: 6px; }
+  .atui-start__head { grid-area: head; }
+  .atui-start__actions { grid-area: actions; }
+  .atui-start__nav { grid-area: nav; margin-top: 8px; padding-top: 8px; font-size: 13px; }
+  .atui-start__deva { font-size: 14px; }
+  .atui-start__title { font-size: 40px; margin: 0 0 4px; }
+  .atui-start__lede { font-size: 13.5px; line-height: 1.4; margin-bottom: 10px; }
+  .atui-start__privacy { font-size: 11.5px; margin-top: 8px; line-height: 1.35; }
+  .atui-cta { padding: 12px 18px; font-size: 16px !important; }
+  .atui-link-btn { margin-top: 8px; padding: 8px 14px; font-size: 13.5px; }
+  .atui-steps { grid-area: steps; grid-template-columns: 1fr; gap: 7px; margin: 0; align-content: center; }
+  .atui-step { display: grid; grid-template-columns: 52px 1fr; column-gap: 12px; row-gap: 1px; align-items: center; text-align: left; padding: 7px 12px; border-radius: 12px; }
+  .atui-step svg { grid-row: 1 / 3; width: 52px; height: 46px; }
+  .atui-step__title { align-self: end; font-size: 15px; }
+  .atui-step__text { align-self: start; font-size: 12.5px; }
+}
 
 @media (max-width: 480px) {
   .atui-start { padding: 12px 10px; }
@@ -166,9 +217,16 @@
 }
 .atui-btn svg { width: 24px; height: 24px; flex: none; }
 .atui-btn__label { font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; }
+/* One line under the label that says what the control does, for players who do not know the names. */
+.atui-hint { display: none; font-size: 11.5px; font-weight: 500; line-height: 1; white-space: nowrap; opacity: 0.74; }
+@media (min-width: 1240px) and (min-height: 620px) {
+  .atui-hint { display: block; }
+  .atui-btn { min-width: 82px; }
+  .atui-btn__label { font-size: 13.5px; }
+}
 /* A long label can carry a shorter form for phones. */
 .atui-narrow { display: none; }
-@media (max-width: 760px) { .atui-narrow { display: inline; } }
+@media (max-width: 900px) { .atui-narrow { display: inline; } }
 .atui-btn:hover { border-color: var(--at-gold); background: rgba(242, 181, 68, 0.1); }
 .atui-btn:active { transform: translateY(1px); }
 .atui-btn[aria-pressed="true"], .atui-btn[aria-checked="true"] {
@@ -211,8 +269,8 @@
   .atui-btn:hover .atui-tip, .atui-btn:focus-visible .atui-tip { opacity: 1; transform: translate(-50%, 0); transition-delay: 0.35s; }
 }
 .atui-btn:focus-visible .atui-tip { opacity: 1; transform: translate(-50%, 0); }
-.atui-group--rec .atui-tip { left: auto; right: 0; transform: translate(0, 4px); }
-.atui-group--rec .atui-btn:hover .atui-tip, .atui-group--rec .atui-btn:focus-visible .atui-tip { transform: translate(0, 0); }
+.atui-rec .atui-tip { left: auto; right: 0; transform: translate(0, 4px); }
+.atui-rec:hover .atui-tip, .atui-rec:focus-visible .atui-tip { transform: translate(0, 0); }
 
 /* Record: a sindoor lamp in a gold ring. The ring fills over the length of the reel. */
 .atui-group--rec { position: relative; align-items: center; gap: 10px; }
@@ -229,8 +287,8 @@
 .atui-rec[aria-pressed="true"] .atui-rec__track { opacity: 0.3; }
 .atui-timer { min-width: 96px; padding: 7px 10px; border: 1px solid rgba(214, 40, 57, 0.7); border-radius: 999px; background: rgba(214, 40, 57, 0.16); font: 600 13px/1 var(--at-body); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 /* On a wide dock the timer floats above the lamp, so starting a recording does not shift the controls. */
-@media (min-width: 761px) {
-  .atui-timer { position: absolute; left: 50%; bottom: calc(100% + 26px); transform: translateX(-50%); background: rgba(46, 10, 24, 0.94); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+@media (min-width: 901px) {
+  .atui-timer { position: absolute; right: 0; bottom: calc(100% + 26px); background: rgba(46, 10, 24, 0.94); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
 }
 .atui-timer::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--at-sindoor); animation: atui-blink 1s steps(2, start) infinite; }
 @keyframes atui-blink { to { visibility: hidden; } }
@@ -253,7 +311,7 @@
 }
 .atui-toast[data-show="true"] { opacity: 1; transform: none; }
 
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .atui-dock { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "instrument rec" "toggles toggles"; gap: 8px 10px; padding: 14px 6px calc(8px + env(safe-area-inset-bottom, 0px)); }
   .atui-group + .atui-group { padding-left: 0; border-left: 0; }
   .atui-group--instrument { grid-area: instrument; }
@@ -277,10 +335,38 @@
 /* The two toggle groups read as one row on a phone, with a hairline between Backing and Modes. */
 .atui-toggles { display: flex; gap: 14px; }
 .atui-toggles .atui-group + .atui-group { padding-left: 14px; border-left: 1px solid var(--at-line); }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .atui-toggles { gap: 4px; min-width: 0; }
   .atui-toggles .atui-group { flex: 1 1 auto; min-width: 0; gap: 3px; }
   .atui-toggles .atui-group + .atui-group { padding-left: 4px; }
+}
+
+/* On a tall phone the stage already is the reel frame, so the view switch has nothing to do. */
+@media (max-width: 900px) and (max-aspect-ratio: 2 / 3) {
+  .atui-btn[data-name="reel"] { display: none; }
+}
+@media (max-width: 900px) {
+  .atui-btn[data-name="reel"] { flex-direction: row; gap: 6px; min-width: 0; min-height: 46px; padding: 8px 11px; }
+}
+
+/* A phone on its side has little height: one slim row, icon beside label, so the stage keeps the screen. */
+@media (max-height: 500px) and (orientation: landscape) {
+  .atui-dock { display: flex; gap: 6px; padding: 8px max(6px, env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px)); justify-content: space-between; }
+  .atui-group { gap: 3px; }
+  .atui-toggles { gap: 6px; flex: 0 1 auto; }
+  .atui-group + .atui-group, .atui-toggles .atui-group + .atui-group { padding-left: 6px; }
+  .atui-btn, .atui-toggles .atui-btn, .atui-group--instrument .atui-btn, .atui-btn[data-name="reel"], .atui-rec { flex: 0 1 auto; flex-direction: column; gap: 2px; min-width: 44px; min-height: 44px; padding: 4px 5px; border-radius: 10px; }
+  .atui-btn svg, .atui-toggles .atui-btn svg, .atui-group--instrument .atui-btn svg { width: 19px; height: 19px; }
+  .atui-btn .atui-btn__label, .atui-toggles .atui-btn__label, .atui-group--instrument .atui-btn__label, .atui-rec .atui-btn__label { font-size: 10.5px; }
+  .atui-rec__lamp, .atui-rec__lamp svg { width: 24px !important; height: 24px !important; }
+  .atui-rec__core { inset: 5px; }
+  .atui-timer { position: absolute; right: 8px; bottom: calc(100% + 10px); background: rgba(46, 10, 24, 0.94); }
+  .atui-wide { display: none; }
+  .atui-narrow { display: inline; }
+  .atui-hint, .atui-tip { display: none; }
+  /* The drums fill the foot of this stage, so messages go to the top. */
+  .atui-toasts { position: fixed; top: 10px; bottom: auto; }
+  .atui-toast { padding: 7px 14px; font-size: 13.5px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

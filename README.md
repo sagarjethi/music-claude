@@ -5,7 +5,8 @@
 AirTaal turns your webcam into an Indian band.
 Stand in front of the camera, swing your hands at the drums drawn on screen, and they play.
 Every hit lands on the beat and in key, so it sounds good even if you have never touched a tabla.
-One tap records a vertical 9:16 reel, ready for Instagram, TikTok and X.
+The stage fills whatever screen you have, from a phone to an ultrawide monitor.
+One tap records it, full screen or as a vertical 9:16 reel for Instagram, TikTok and X.
 
 No install, no account, no upload.
 Open the link, allow the camera, and you are jamming within 5 seconds.
@@ -22,7 +23,9 @@ You play inside a living painting, the painting dances with your rhythm, and wha
 - **Jam.** Free play that always sounds musical.
   Strikes snap to the next beat of the rhythm cycle (tala), and melodies stay in key.
 - **Play along.** Follow on-screen cues for a traditional rhythm, get every hit judged as Perfect, Good or Miss, and finish with a score card.
-- **Record a reel.** One tap captures you, the backdrop, the instruments, the visuals and the sound as a vertical clip.
+- **Play without a camera.** Click or touch the drums, or use the keys shown on them: `A` `S` and `J` `K` `L` for the drums, `M` for the manjira, `N` for the shehnai.
+- **Record a reel.** One tap captures you, the backdrop, the instruments, the visuals and the sound in the shape on screen.
+  **Reel view** (`V`) switches a wide screen to the vertical 9:16 shape.
   Share it straight from the phone or download it.
 - **Pick a stage.** Each template reimagines an Indian art tradition, with its own instruments, rhythm and tempo:
   - Classical Baithak, a Pichwai lotus pond at night

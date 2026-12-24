@@ -33,6 +33,8 @@ export interface PlayOptions {
   /** Pitch bend: playback rate glides from `rate` to `rateTo` over `glideS` seconds (the baya's palm-pressed "ghe"). */
   rateTo?: number;
   glideS?: number;
+  /** Lowpass cutoff in Hz (see strikeTone). Omit for the recording as it is. */
+  cutoff?: number;
 }
 
 interface Note { src: AudioBufferSourceNode; amp: GainNode; t: number; end: number; source: Source }
@@ -79,7 +81,9 @@ export class SamplePlayer {
 
     const src = new AudioBufferSourceNode(this.ctx, { buffer, playbackRate: rate });
     const amp = new GainNode(this.ctx, { gain });
-    src.connect(amp).connect(out);
+    if (opts.cutoff !== undefined && opts.cutoff < 16_000) {
+      src.connect(new BiquadFilterNode(this.ctx, { type: "lowpass", frequency: opts.cutoff, Q: 0.5 })).connect(amp).connect(out);
+    } else src.connect(amp).connect(out);
     if (opts.rateTo !== undefined) {
       src.playbackRate.setValueAtTime(rate, t);
       src.playbackRate.exponentialRampToValueAtTime(opts.rateTo, t + (opts.glideS ?? 0.3));

@@ -133,7 +133,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 // -- The real dock and start screen, with stand-in handlers -----------------------------------------
-const toggles: Record<ToggleName, boolean> = { tanpura: false, theka: false, accompany: true, playalong: false, loop: false, follow: true };
+const toggles: Record<ToggleName, boolean> = { tanpura: false, theka: false, accompany: true, playalong: false, loop: false, follow: true, reel: false };
 const MELODIES = ["Off", "Shehnai", "Sitar", "Piano"];
 let melodyIndex = 0, recTimer = 0, recSeconds = 0;
 const ui = createUi(app.querySelector<HTMLElement>("#shell")!, {

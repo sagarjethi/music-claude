@@ -1,7 +1,7 @@
 /**
  * AirTaal 3D effects layer.
  *
- * A Three.js (WebGL2) scene rendered into its own transparent 1080x1920 canvas. The stage composites it
+ * A Three.js (WebGL2) scene rendered into its own transparent canvas the shape of the stage. The stage composites it
  * with `g.drawImage(fx.canvas, 0, 0)` after the instruments and before the hand trails and bol pops, so
  * every effect is also in the recorded reel.
  *
@@ -30,6 +30,8 @@ export type Judgement = "perfect" | "good" | "miss";
 
 export interface Fx3D {
   readonly canvas: HTMLCanvasElement;
+  /** Fits the layer to a new stage shape. Effects in flight keep running. */
+  resize(stage: FxStage): void;
   /** Drum or instrument hit at stage px (x, y); color "#RRGGBB"; strength 0..1; kind distinguishes visuals. */
   hit(x: number, y: number, color: string, strength: number, kind: HitKind): void;
   /** Called on every beat (beat 0..15) and on Sam (beat 0). */
@@ -59,15 +61,39 @@ export interface Fx3DOptions {
   quality?: "high" | "low";
   /** Turns off camera movement, petal showers and big bursts. Default: the user's prefers-reduced-motion setting. */
   reducedMotion?: boolean;
-  /** The arched niche the player stands in, in stage px. The rangoli and shafts stay out of it. */
-  niche?: { x: number; y: number; w: number; h: number };
-  /** Centre and outer radius of the tala ring, in stage px. Shafts start here and the rangoli stays out of it. */
-  talaRing?: { x: number; y: number; r: number };
+  /** Default: the 1080x1920 reel stage. */
+  stage?: FxStage;
 }
 
-const W = 1080, H = 1920;
+/** The stage the layer draws over, in stage units. */
+export interface FxStage {
+  w: number;
+  h: number;
+  /** Canvas size in pixels. */
+  pxW: number;
+  pxH: number;
+  /** The arched niche the player stands in. The rangoli and shafts stay out of it. */
+  niche: { x: number; y: number; w: number; h: number };
+  /** Centre and outer radius of the tala ring. Shafts start here and the rangoli stays out of it. */
+  talaRing: { x: number; y: number; r: number };
+  /** Diyas floating on open water: x, y, size. */
+  diyas: readonly (readonly [number, number, number])[];
+}
+
 const FOV = 30;
-const CAM_D = H / 2 / Math.tan((FOV * Math.PI) / 360);
+/**
+ * Stage size in stage units, and the camera distance at which one unit on z = 0 is one stage unit.
+ * Module state, set by createFx3D and resize: the page runs one effects layer at a time.
+ */
+let W = 1080, H = 1920;
+let CAM_D = 0;
+/** The same values for the shaders: stage height, and camera distance times canvas pixels per unit (for point sizes). */
+const stageH = { value: H }, pointScale = { value: 1 };
+const setStageSize = (w: number, h: number, scale: number) => {
+  W = w; H = h;
+  CAM_D = H / 2 / Math.tan((FOV * Math.PI) / 360);
+  stageH.value = H; pointScale.value = CAM_D * scale;
+};
 const DEFAULT_BEAT_S = 60 / 90;
 
 const GOLD = 0xf2b544, SAFFRON = 0xff8c2a, LOTUS = 0xff6fa0, CREAM = 0xfff3d6;
@@ -297,6 +323,7 @@ function createBallistic(source: THREE.BufferGeometry, count: number, gravity: n
 }
 
 const SPARK_VERT = /* glsl */ `
+  uniform float uPointScale;
   uniform float uTime;
   attribute vec3 aOrigin;
   attribute vec3 aVel;
@@ -322,7 +349,7 @@ const SPARK_VERT = /* glsl */ `
     vI = pow(1.0 - k, 1.4) * tw * smoothstep(0.0, 0.04, t);
     vStar = aP.z;
     vCol = aColor;
-    gl_PointSize = aA.z * (${CAM_D.toFixed(1)} / -mv.z) * (0.55 + 0.45 * (1.0 - k));
+    gl_PointSize = aA.z * (uPointScale / -mv.z) * (0.55 + 0.45 * (1.0 - k));
   }
 `;
 const SPARK_FRAG = /* glsl */ `
@@ -360,7 +387,7 @@ function createSparks(count: number, time: { value: number }): Sparks {
   geo.setAttribute("aOrigin", origin); geo.setAttribute("aVel", vel); geo.setAttribute("aA", a);
   geo.setAttribute("aP", p); geo.setAttribute("aColor", color);
   const material = new THREE.ShaderMaterial({
-    uniforms: { uTime: time }, vertexShader: SPARK_VERT, fragmentShader: SPARK_FRAG,
+    uniforms: { uTime: time, uPointScale: pointScale }, vertexShader: SPARK_VERT, fragmentShader: SPARK_FRAG,
     transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
   });
   const points = new THREE.Points(geo, material);
@@ -499,9 +526,10 @@ function createDecals(count: number, time: { value: number }): Decals {
 
 /** Stage-space varyings for the two full-stage shaders. vP is in stage px, y down. */
 const STAGE_VERT = /* glsl */ `
+  uniform float uStageH;
   varying vec2 vP;
   void main() {
-    vP = vec2(position.x, ${H.toFixed(1)} - position.y);
+    vP = vec2(position.x, uStageH - position.y);
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
 `;
@@ -616,6 +644,7 @@ const RANGOLI_FRAG = /* glsl */ `
 `;
 
 const FIREFLY_VERT = /* glsl */ `
+  uniform float uPointScale;
   uniform float uTime;
   uniform float uEnergy;
   uniform float uBeatAge;
@@ -639,7 +668,7 @@ const FIREFLY_VERT = /* glsl */ `
     float awake = smoothstep(0.0, 0.12, 0.42 + 0.58 * uEnergy - aSeed.w);
     vI = awake * (0.3 + 0.7 * blink * blink) * (0.6 + 0.5 * uEnergy + 0.3 * exp(-uBeatAge * 5.0)) / (1.0 + coc * coc * 2.4);
     vCol = mix(vec3(1.0, 0.9, 0.62), vec3(1.0, 0.72, 0.36), aSeed.y);
-    gl_PointSize = (7.0 + aSeed.z * 6.0) * (1.0 + coc * 3.6) * (${CAM_D.toFixed(1)} / -mv.z);
+    gl_PointSize = (7.0 + aSeed.z * 6.0) * (1.0 + coc * 3.6) * (uPointScale / -mv.z);
   }
 `;
 const FIREFLY_FRAG = /* glsl */ `
@@ -812,12 +841,13 @@ const PERSON_FRAG = /* glsl */ `
 
 const RIBBON_POINTS = 40;
 const RIBBON_VERT = /* glsl */ `
+  uniform float uStageH;
   attribute vec2 aUv;
   varying vec2 vUv;
   varying vec2 vP;
   void main() {
     vUv = aUv;
-    vP = vec2(position.x, ${H.toFixed(1)} - position.y);
+    vP = vec2(position.x, uStageH - position.y);
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
 `;
@@ -888,11 +918,11 @@ const COMPOSITE_FRAG = /* glsl */ `
   }
 `;
 
-interface Glow { render(scene: THREE.Scene, camera: THREE.Camera, strength: number): void; dispose(): void }
+interface Glow { resize(pxW: number, pxH: number): void; render(scene: THREE.Scene, camera: THREE.Camera, strength: number): void; dispose(): void }
 
-function createGlow(renderer: THREE.WebGLRenderer): Glow {
-  const sceneRT = new THREE.WebGLRenderTarget(W, H, { samples: 4, depthBuffer: true, colorSpace: THREE.LinearSRGBColorSpace });
-  const small = (div: number) => new THREE.WebGLRenderTarget(W / div, H / div, { depthBuffer: false, colorSpace: THREE.LinearSRGBColorSpace });
+function createGlow(renderer: THREE.WebGLRenderer, pxW: number, pxH: number): Glow {
+  const sceneRT = new THREE.WebGLRenderTarget(pxW, pxH, { samples: 4, depthBuffer: true, colorSpace: THREE.LinearSRGBColorSpace });
+  const small = (div: number) => new THREE.WebGLRenderTarget(Math.ceil(pxW / div), Math.ceil(pxH / div), { depthBuffer: false, colorSpace: THREE.LinearSRGBColorSpace });
   const a1 = small(4), a2 = small(4), b1 = small(8), b2 = small(8);
   const tri = new THREE.BufferGeometry();
   tri.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3));
@@ -923,6 +953,10 @@ function createGlow(renderer: THREE.WebGLRenderer): Glow {
     blur.uniforms.tMap!.value = y.texture; (blur.uniforms.uDir!.value as THREE.Vector2).set(0, 1 / x.height); run(blur, x);
   };
   return {
+    resize(nw, nh) {
+      sceneRT.setSize(nw, nh);
+      for (const [rt, div] of [[a1, 4], [a2, 4], [b1, 8], [b2, 8]] as const) rt.setSize(Math.ceil(nw / div), Math.ceil(nh / div));
+    },
     render(scene, camera, strength) {
       renderer.setRenderTarget(sceneRT);
       renderer.clear();
@@ -949,19 +983,23 @@ function createGlow(renderer: THREE.WebGLRenderer): Glow {
 // The layer
 // ---------------------------------------------------------------------------------------------------
 
-/** Where the diyas float, in stage px, chosen to sit on open water between the painted lotuses. */
-const DIYA_SPOTS: readonly (readonly [number, number, number])[] = [
-  [150, 1568, 54], [934, 1530, 48], [612, 1840, 92], [70, 1872, 84], [806, 1650, 64], [250, 1700, 70], [1004, 1770, 78],
-];
+/** The 9:16 reel stage. The diyas sit on open water between the painted lotuses. */
+const REEL_STAGE: FxStage = {
+  w: 1080, h: 1920, pxW: 1080, pxH: 1920,
+  niche: { x: 220, y: 470, w: 640, h: 760 },
+  talaRing: { x: 540, y: 250, r: 206 },
+  diyas: [[150, 1568, 54], [934, 1530, 48], [612, 1840, 92], [70, 1872, 84], [806, 1650, 64], [250, 1700, 70], [1004, 1770, 78]],
+};
 
 export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
   const high = (opts.quality ?? "high") === "high";
   const still = opts.reducedMotion ?? (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const niche = opts.niche ?? { x: 220, y: 470, w: 640, h: 760 };
-  const tala = opts.talaRing ?? { x: 540, y: 250, r: 206 };
+  let stage = opts.stage ?? REEL_STAGE;
+  setStageSize(stage.w, stage.h, stage.pxH / stage.h);
+  const niche = { ...stage.niche }, tala = { ...stage.talaRing };
 
   const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = H;
+  canvas.width = stage.pxW; canvas.height = stage.pxH;
   let renderer: THREE.WebGLRenderer;
   try {
     const context = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: !high, depth: true, stencil: false, powerPreference: "high-performance" });
@@ -971,7 +1009,7 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
     return null;
   }
   renderer.setPixelRatio(1);
-  renderer.setSize(W, H, false);
+  renderer.setSize(stage.pxW, stage.pxH, false);
   renderer.setClearColor(0x000000, 0);
   renderer.autoClear = false;
   // Shaders write display-referred colour directly; no tone mapping or colour conversion on the way out.
@@ -994,12 +1032,12 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
   const add = (object: THREE.Object3D, order: number) => { object.renderOrder = order; scene.add(object); };
 
   // Full-stage plane on z = 0, used by the shafts and the rangoli.
-  const stageGeo = new THREE.PlaneGeometry(W, H);
-  stageGeo.translate(W / 2, H / 2, 0);
+  // A unit quad, stretched to the stage in layOut(). STAGE_VERT reads positions directly, so the vertices themselves are set.
+  const stageGeo = new THREE.PlaneGeometry(1, 1);
   disposables.push(stageGeo);
   const stageMaterial = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => {
     const m = new THREE.ShaderMaterial({
-      vertexShader: STAGE_VERT, fragmentShader, uniforms: { uTime: time, uNiche: nicheU, uTala: talaU, ...uniforms },
+      vertexShader: STAGE_VERT, fragmentShader, uniforms: { uTime: time, uStageH: stageH, uNiche: nicheU, uTala: talaU, ...uniforms },
       transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
     });
     disposables.push(m);
@@ -1021,17 +1059,12 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
   const flyGeo = new THREE.BufferGeometry();
   const flyPos = new Float32Array(flyCount * 3), flySeed = new Float32Array(flyCount * 4);
   for (let i = 0; i < flyCount; i++) {
-    const z = rand(-1900, 1500);
-    const spread = (CAM_D - z) / CAM_D;
-    flyPos[i * 3] = W / 2 + rand(-0.56, 0.56) * W * spread;
-    flyPos[i * 3 + 1] = H / 2 + rand(-0.52, 0.3) * H * spread;
-    flyPos[i * 3 + 2] = z;
     for (let k = 0; k < 4; k++) flySeed[i * 4 + k] = Math.random();
   }
   flyGeo.setAttribute("position", new THREE.BufferAttribute(flyPos, 3));
   flyGeo.setAttribute("aSeed", new THREE.BufferAttribute(flySeed, 4));
   const flyMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: time, uEnergy: energy, uBeatAge: beatAge, uDrift: drift },
+    uniforms: { uTime: time, uPointScale: pointScale, uEnergy: energy, uBeatAge: beatAge, uDrift: drift },
     vertexShader: FIREFLY_VERT, fragmentShader: FIREFLY_FRAG, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
   });
   const flies = new THREE.Points(flyGeo, flyMat);
@@ -1044,13 +1077,9 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
   const diyaGeo = new THREE.InstancedBufferGeometry();
   diyaGeo.index = diyaQuad.index;
   diyaGeo.setAttribute("position", diyaQuad.getAttribute("position"));
-  const diyaCount = high ? DIYA_SPOTS.length : 4;
+  const diyaCount = high ? 7 : 4;
   diyaGeo.instanceCount = diyaCount;
   const diyaPos = new Float32Array(diyaCount * 4);
-  for (let i = 0; i < diyaCount; i++) {
-    const [x, y, size] = DIYA_SPOTS[i]!;
-    diyaPos[i * 4] = x; diyaPos[i * 4 + 1] = H - y; diyaPos[i * 4 + 2] = size; diyaPos[i * 4 + 3] = (i * 0.37 + 0.11) % 1;
-  }
   diyaGeo.setAttribute("iPos", new THREE.InstancedBufferAttribute(diyaPos, 4));
   const diyaMat = new THREE.ShaderMaterial({
     uniforms: { uTime: time, uEnergy: energy, uBeatAge: beatAge, uDrift: drift },
@@ -1086,7 +1115,7 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
   ribbonGeo.setIndex(ribbonIdx);
   const ribbonAmt = { value: 0 };
   const ribbonMat = new THREE.ShaderMaterial({
-    uniforms: { uTime: time, uAmount: ribbonAmt, uBox: boxU }, vertexShader: RIBBON_VERT, fragmentShader: RIBBON_FRAG,
+    uniforms: { uTime: time, uStageH: stageH, uAmount: ribbonAmt, uBox: boxU }, vertexShader: RIBBON_VERT, fragmentShader: RIBBON_FRAG,
     side: THREE.DoubleSide, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
   });
   const ribbons = new THREE.Mesh(ribbonGeo, ribbonMat);
@@ -1108,8 +1137,33 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
   add(sparks.object, 6);
   disposables.push(decals, petals, marigolds, sparks, lotusGeo, marigoldGeo);
 
-  const glow = high ? createGlow(renderer) : null;
+  const glow = high ? createGlow(renderer, stage.pxW, stage.pxH) : null;
   if (glow) disposables.push(glow);
+
+  /** Places everything that depends on the shape of the stage. */
+  const layOut = () => {
+    Object.assign(niche, stage.niche); Object.assign(tala, stage.talaRing);
+    nicheU.value.set(niche.x, niche.y, niche.w, niche.h);
+    talaU.value.set(tala.x, tala.y, tala.r);
+    camera.aspect = W / H;
+    camera.updateProjectionMatrix();
+    (stageGeo.getAttribute("position") as THREE.BufferAttribute).copyArray([0, H, 0, W, H, 0, 0, 0, 0, W, 0, 0]).needsUpdate = true;
+    for (let i = 0; i < flyCount; i++) {
+      // Nearest flies stop short of the camera, which stands closer on a landscape stage.
+      const z = rand(-1900, Math.min(1500, CAM_D * 0.45));
+      const spread = (CAM_D - z) / CAM_D;
+      flyPos[i * 3] = W / 2 + rand(-0.56, 0.56) * W * spread;
+      flyPos[i * 3 + 1] = H / 2 + rand(-0.52, 0.3) * H * spread;
+      flyPos[i * 3 + 2] = z;
+    }
+    flyGeo.getAttribute("position").needsUpdate = true;
+    for (let i = 0; i < diyaCount; i++) {
+      const [x, y, size] = stage.diyas[i] ?? [-999, 0, 0];
+      diyaPos[i * 4] = x; diyaPos[i * 4 + 1] = H - y; diyaPos[i * 4 + 2] = size; diyaPos[i * 4 + 3] = (i * 0.37 + 0.11) % 1;
+    }
+    diyaGeo.getAttribute("iPos").needsUpdate = true;
+  };
+  layOut();
 
   // Compile every program now, during loading, so the first hit does not stall a frame.
   ribbons.visible = true;
@@ -1230,6 +1284,16 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
   const api: Fx3D = {
     canvas,
 
+    resize(next) {
+      stage = next;
+      setStageSize(stage.w, stage.h, stage.pxH / stage.h);
+      renderer.setSize(stage.pxW, stage.pxH, false);
+      glow?.resize(stage.pxW, stage.pxH);
+      layOut();
+      // The player's box and ribbons were measured on the old stage.
+      present = false; boxFresh = true; handCount = 0; spineHands = 0;
+    },
+
     hit(x, y, color, strength, kind) {
       const s = clamp01(strength), wy = H - y, t = T();
       const big = 0.75 + 0.5 * s;
@@ -1295,7 +1359,7 @@ export function createFx3D(opts: Fx3DOptions = {}): Fx3D | null {
         if (!still) {
           // Pushpa varsha: flowers fall across the stage, spread through depth.
           for (let i = 0, n = count(22); i < n; i++) {
-            const z = rand(-700, 1100), spread = (CAM_D - z) / CAM_D;
+            const z = rand(-700, Math.min(1100, CAM_D * 0.4)), spread = (CAM_D - z) / CAM_D;
             // Down both sides of the niche, like garlands let go, so nothing falls across the player.
             const side = Math.random() < 0.5 ? -1 : 1;
             const x = W / 2 + side * rand(niche.w / 2 + 30, W / 2 + 20) * spread, wy = H - rand(330, 620);

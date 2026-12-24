@@ -1,4 +1,7 @@
 import "./landing.css";
+import { paintBackdrop } from "../demo/backdrop";
+import { stageSpec } from "../demo/stageSpec";
+import { mountHeroDrums } from "./heroDrums";
 
 interface Reel {
   id: string;
@@ -97,7 +100,7 @@ const PAGE = `
           <a class="btn" href="/play">Play now</a>
           <a class="btn btn-ghost" href="/gallery">See the gallery</a>
         </div>
-        <p class="fine">Free, in your browser, nothing to install. No camera? Touch or a mouse works too.</p>
+        <p class="fine">Free, in your browser, nothing to install. No camera? Touch, a mouse or your keyboard works too.</p>
       </div>
 
       <figure class="painting">
@@ -107,14 +110,16 @@ const PAGE = `
           <i class="lotus lotus-a" aria-hidden="true"></i>
           <i class="lotus lotus-b" aria-hidden="true"></i>
           <i class="lotus lotus-c" aria-hidden="true"></i>
-          <div class="drums" aria-hidden="true">
+          <div class="drums">
             <img src="/art/tabla-pair.svg" width="900" height="500" alt="" decoding="async">
             <i class="cue"></i>
             <i class="ripple"></i>
-            <span class="bol" lang="hi">धा</span>
+            <span class="bol" lang="hi" aria-hidden="true">धा</span>
+            <button type="button" class="drum drum-baya" data-drum="baya" aria-label="Play the baya, the bass drum"></button>
+            <button type="button" class="drum drum-dayan" data-drum="dayan" aria-label="Play the dayan, the treble drum"></button>
           </div>
         </div>
-        <figcaption>The first hit is <span lang="hi">सम</span> (Sam). It starts the teentaal clock.</figcaption>
+        <figcaption>Go on, tap a drum. These are the real sounds.</figcaption>
       </figure>
     </div>
   </section>
@@ -136,7 +141,7 @@ const PAGE = `
         <li>
           <span class="num" lang="hi" aria-hidden="true">३</span>
           <h3>Record your reel</h3>
-          <p>Record a 9:16 clip, watch it back, then download or share it. Adding it to the public gallery is your choice, every time.</p>
+          <p>Record up to 30 seconds, full screen or as a tall 9:16 reel. Watch it back, then download or share it. Adding it to the public gallery is your choice, every time.</p>
         </li>
       </ol>
     </div>
@@ -309,8 +314,24 @@ async function loadReels(root: HTMLElement): Promise<void> {
   }
 }
 
+/** On a wide screen the hero painting is landscape, laid out by the same code as the stage. */
+async function widenPainting(root: HTMLElement): Promise<void> {
+  const img = root.querySelector<HTMLImageElement>(".backdrop");
+  const wide = matchMedia("(min-width: 1100px)");
+  if (!img) return;
+  const paint = async () => {
+    const canvas = await paintBackdrop("/art/backdrop-baithak.svg", stageSpec(4, 3));
+    canvas.toBlob((blob) => { if (blob) img.src = URL.createObjectURL(blob); }, "image/webp", 0.92);
+  };
+  // If it cannot be painted, the tall artwork stays, cropped by the frame.
+  if (wide.matches) await paint().catch(() => undefined);
+  else wide.addEventListener("change", () => void paint().catch(() => undefined), { once: true });
+}
+
 export function mountLanding(root: HTMLElement): void {
   document.documentElement.classList.add("landing");
   root.innerHTML = PAGE;
+  mountHeroDrums(root);
+  void widenPainting(root);
   void loadReels(root);
 }

@@ -9,9 +9,9 @@
  *   ui.showStart();     // Start buttons call handlers.start(mode); the screen closes itself when it resolves
  *
  * Control names, used by setPressed, setLabel and setEnabled:
- *   "tabla" | "dhol" | "tanpura" | "theka" | "melody" | "accompany" | "playalong" | "loop" | "follow" | "record"
+ *   "tabla" | "dhol" | "tanpura" | "theka" | "melody" | "accompany" | "playalong" | "loop" | "follow" | "reel" | "record"
  *
- * Keyboard: T tabla, D dhol, 1 tanpura, 2 theka, 3 melody, 4 accompany, 5 play-along, 6 loop, 7 follow, Space record.
+ * Keyboard: T tabla, D dhol, 1 tanpura, 2 theka, 3 melody, 4 accompany, 5 play-along, 6 loop, 7 follow, V view, Space record.
  * Shortcuts are ignored while typing in a field, while the start screen is open and while any other
  * dialog (the record sheet) is open.
  */
@@ -19,7 +19,7 @@ import "./ui.css";
 
 export type StartMode = "camera" | "touch";
 export type Instrument = "tabla" | "dhol";
-export type ToggleName = "tanpura" | "theka" | "accompany" | "playalong" | "loop" | "follow";
+export type ToggleName = "tanpura" | "theka" | "accompany" | "playalong" | "loop" | "follow" | "reel";
 export type ControlName = Instrument | ToggleName | "melody" | "record";
 
 export interface UiHandlers {
@@ -70,26 +70,28 @@ const ICONS: Record<Exclude<ControlName, "record">, string> = {
   playalong: svg(`<circle cx="12" cy="12" r="2.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="9.6" stroke-dasharray="2.4 3.2"/>`),
   loop: svg(`<path d="M16.5 2.8l3.2 3.2-3.2 3.2"/><path d="M19.7 6H8.4A4.4 4.4 0 004 10.4v1.2"/><path d="M7.5 21.2L4.3 18l3.2-3.2"/><path d="M4.3 18h11.3a4.4 4.4 0 004.4-4.4v-1.2"/>`),
   accompany: svg(`<ellipse cx="7.4" cy="15.6" rx="4.9" ry="4.3"/><ellipse cx="7.4" cy="15.6" rx="1.5" ry="1.3" fill="currentColor" stroke="none"/><ellipse cx="16.6" cy="15.6" rx="4.9" ry="4.3"/><ellipse cx="16.6" cy="15.6" rx="1.5" ry="1.3" fill="currentColor" stroke="none"/><path d="M7.4 11.3C8 5.6 16 5.6 16.6 11.3"/>`),
+  reel: svg(`<rect x="7.6" y="2.8" width="8.8" height="18.4" rx="2"/><path d="M4.4 7.4v9.2M19.6 7.4v9.2" opacity=".6"/><path d="M11 9.6l3 2.4-3 2.4z" fill="currentColor"/>`),
   follow: svg(`<path d="M9.9 3h4.2l3.1 18H6.8z"/><path d="M11.4 15.4L18 5.6"/><circle cx="18.3" cy="5.2" r="1.5" fill="currentColor" stroke="none"/><path d="M7.6 16.6h8.8"/>`),
 };
 
-interface ControlDef { name: Exclude<ControlName, "record">; label: string; tip: string; key: string; /** Shorter label for phones. */ short?: string }
+interface ControlDef { name: Exclude<ControlName, "record">; label: string; tip: string; key: string; /** Shorter label for phones. */ short?: string; /** What it does, in a word or two, shown under the label where there is room. */ hint: string }
 const INSTRUMENTS: ControlDef[] = [
-  { name: "tabla", label: "Tabla", tip: "Tabla pair", key: "T" },
-  { name: "dhol", label: "Dhol", tip: "Dhol", key: "D" },
+  { name: "tabla", label: "Tabla", tip: "Tabla pair", key: "T", hint: "pair" },
+  { name: "dhol", label: "Dhol", tip: "Dhol", key: "D", hint: "barrel" },
 ];
 const BACKING: ControlDef[] = [
-  { name: "tanpura", label: "Tanpura", tip: "Tanpura drone under your playing", key: "1" },
-  { name: "theka", label: "Theka", tip: "Theka: the teentaal groove plays with you", key: "2" },
-  { name: "melody", label: "Melody", tip: "Melody on Sam: shehnai, sitar or piano", key: "3" },
-  { name: "accompany", label: "Accompany", tip: "Accompany: manjira, melody and tihai answer your playing", key: "4", short: "Answer" },
+  { name: "tanpura", label: "Tanpura", tip: "Tanpura drone under your playing", key: "1", hint: "drone" },
+  { name: "theka", label: "Theka", tip: "Theka: the teentaal groove plays with you", key: "2", hint: "drum groove" },
+  { name: "melody", label: "Melody", tip: "Melody on Sam: shehnai, sitar or piano", key: "3", hint: "tune" },
+  { name: "accompany", label: "Accompany", tip: "Accompany: manjira, melody and tihai answer your playing", key: "4", short: "Answer", hint: "band answers" },
 ];
 const MODES: ControlDef[] = [
-  { name: "playalong", label: "Play-along", tip: "Play-along: hit each ring as it closes", key: "5" },
-  { name: "loop", label: "Loop", tip: "Loop: record one cycle from Sam, then play over it. Press again to clear", key: "6" },
-  { name: "follow", label: "Follow", tip: "Follow: the tempo follows your hands", key: "7" },
+  { name: "playalong", label: "Play-along", tip: "Play-along: hit each ring as it closes", key: "5", hint: "guided" },
+  { name: "loop", label: "Loop", tip: "Loop: record one cycle from Sam, then play over it. Press again to clear", key: "6", hint: "layer up" },
+  { name: "follow", label: "Follow", tip: "Follow: the tempo follows your hands", key: "7", hint: "your tempo" },
 ];
-const KEYS: Record<string, ControlName> = { t: "tabla", d: "dhol", "1": "tanpura", "2": "theka", "3": "melody", "4": "accompany", "5": "playalong", "6": "loop", "7": "follow", " ": "record" };
+const VIEW: ControlDef = { name: "reel", label: "Reel view", tip: "Reel view: play and record in a tall 9:16 frame", key: "V", short: "Reel", hint: "9:16 clip" };
+const KEYS: Record<string, ControlName> = { t: "tabla", d: "dhol", "1": "tanpura", "2": "theka", "3": "melody", "4": "accompany", "5": "playalong", "6": "loop", "7": "follow", v: "reel", " ": "record" };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -127,19 +129,22 @@ export function createUi(root: HTMLElement, handlers: UiHandlers, opts: UiOption
     el.dataset.state = "closed";
     el.innerHTML = `
       <div class="atui-start__panel">
-        <p class="atui-start__deva" lang="hi">हवा में ताल बजाओ</p>
-        <h1 class="atui-start__title" id="atui-start-title">AirTaal</h1>
-        <p class="atui-start__lede">Play tabla, dhol and manjira in the air, inside a Pichwai lotus night.</p>
+        <header class="atui-start__head">
+          <p class="atui-start__deva" lang="hi">हवा में ताल बजाओ</p>
+          <h1 class="atui-start__title" id="atui-start-title">AirTaal</h1>
+          <p class="atui-start__lede">Play Indian drums in the air. Your webcam follows your hands, and every hit makes a real tabla or dhol sound.</p>
+        </header>
         <ol class="atui-steps">
           <li class="atui-step">${STEP_ART.stand}<span class="atui-step__title">Stand back</span><span class="atui-step__text">Fit your head, hands and waist in view.</span></li>
-          <li class="atui-step">${STEP_ART.flick}<span class="atui-step__title">Flick down</span><span class="atui-step__text">Flick a fingertip onto a drum skin.</span></li>
-          <li class="atui-step">${STEP_ART.record}<span class="atui-step__title">Record</span><span class="atui-step__text">Save a 30 second reel to post.</span></li>
+          <li class="atui-step">${STEP_ART.flick}<span class="atui-step__title">Flick down</span><span class="atui-step__text">Flick a fingertip onto a drum.</span></li>
+          <li class="atui-step">${STEP_ART.record}<span class="atui-step__title">Record</span><span class="atui-step__text">Save a clip of up to 30 seconds.</span></li>
         </ol>
-        <button type="button" class="atui-cta" data-start="camera">Start with camera</button>
-        <p class="atui-start__perm">Your browser will ask to use the camera. It watches your hands so you can play.</p>
-        <button type="button" class="atui-link-btn" data-start="touch">No camera? Play with touch</button>
-        <p class="atui-start__error" role="alert" hidden></p>
-        <p class="atui-start__privacy">Your camera stays on your device. Nothing is uploaded unless you choose to submit a reel.</p>
+        <div class="atui-start__actions">
+          <button type="button" class="atui-cta" data-start="camera">Start with camera</button>
+          <button type="button" class="atui-link-btn" data-start="touch">No camera? Play with touch or mouse</button>
+          <p class="atui-start__error" role="alert" hidden></p>
+          <p class="atui-start__privacy">Your browser will ask for the camera. The picture stays on your device: nothing is uploaded unless you choose to submit a clip.</p>
+        </div>
         <nav class="atui-start__nav" aria-label="AirTaal"><a href="/">Home</a><a href="/gallery">Gallery</a><a href="/credits.html">Sound credits</a></nav>
       </div>`;
     const btns = [...el.querySelectorAll<HTMLButtonElement>("[data-start]")];
@@ -168,7 +173,7 @@ export function createUi(root: HTMLElement, handlers: UiHandlers, opts: UiOption
   // -- Dock ---------------------------------------------------------------------------------------
   const button = (def: ControlDef, role: "toggle" | "radio"): string => `
     <button type="button" class="atui-btn" data-name="${def.name}" ${role === "radio" ? `role="radio" aria-checked="false"` : `aria-pressed="false"`} aria-keyshortcuts="${def.key}" aria-label="${esc(def.tip)}">
-      ${ICONS[def.name]}<span class="atui-btn__label">${def.short ? `<span class="atui-wide">${def.label}</span><span class="atui-narrow">${def.short}</span>` : def.label}</span>
+      ${ICONS[def.name]}<span class="atui-btn__label">${def.short ? `<span class="atui-wide">${def.label}</span><span class="atui-narrow">${def.short}</span>` : def.label}</span><span class="atui-hint" aria-hidden="true">${def.hint}</span>
       <span class="atui-tip" aria-hidden="true"><span data-tip>${esc(def.tip)}</span><kbd>${def.key}</kbd></span>
     </button>`;
 
@@ -231,9 +236,10 @@ export function createUi(root: HTMLElement, handlers: UiHandlers, opts: UiOption
         </div>
         <div class="atui-group atui-group--rec" role="group" aria-label="Record">
           <span class="atui-timer" hidden></span>
+          ${button(VIEW, "toggle")}
           <button type="button" class="atui-btn atui-rec" data-name="record" aria-pressed="false" aria-keyshortcuts="Space" aria-label="Record a reel">
             <span class="atui-rec__lamp"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="atui-rec__track" cx="18" cy="18" r="15.9"/><circle class="atui-rec__arc" cx="18" cy="18" r="15.9" pathLength="100"/></svg><span class="atui-rec__core"></span></span>
-            <span class="atui-btn__label">Record</span>
+            <span class="atui-btn__label">Record</span><span class="atui-hint" aria-hidden="true">up to ${maxSeconds}s</span>
             <span class="atui-tip" aria-hidden="true"><span data-tip>Record a ${maxSeconds} second reel</span><kbd>Space</kbd></span>
           </button>
         </div>`;

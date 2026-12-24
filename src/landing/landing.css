@@ -436,6 +436,55 @@ html.landing body {
   100% { opacity: 0; transform: translateX(-50%) translateY(-18%) scale(1); }
 }
 
+/* Each drum is a button over its half of the artwork. */
+.landing .drum {
+  position: absolute;
+  top: 6%;
+  height: 90%;
+  padding: 0;
+  border: 0;
+  border-radius: 40% 40% 24% 24%;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.landing .drum-baya { left: 5%; width: 45%; }
+.landing .drum-dayan { left: 59%; width: 39%; }
+.landing .drum:focus-visible { outline: 3px solid var(--gold-hi); outline-offset: 2px; }
+.landing .drums:has(.drum:active) img { transform: scale(0.985); transform-origin: 50% 100%; }
+/* Once the visitor plays, their strokes take over from the demonstration. */
+.landing .drums.played > .cue,
+.landing .drums.played > .ripple,
+.landing .drums.played > .bol { animation: none; opacity: 0; }
+.landing .hit {
+  position: absolute;
+  top: -22%;
+  font: 700 15cqw / 1 var(--serif);
+  color: var(--gold-hi);
+  text-shadow: 0 0 2px var(--indigo), 0 3px 0 var(--indigo), 0 0 24px rgba(242, 181, 68, 0.7);
+  pointer-events: none;
+  animation: hit 0.7s ease-out forwards;
+}
+@keyframes hit {
+  0% { opacity: 0; transform: translateX(-50%) scale(0.6); }
+  15% { opacity: 1; transform: translateX(-50%) scale(1.1); }
+  60% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -24%) scale(1); }
+}
+
+@media (min-width: 1100px) {
+  .landing .hero-inner { max-width: 1440px; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr); gap: clamp(40px, 4.5vw, 80px); }
+  .landing .nav { max-width: 1440px; }
+  .landing .wrap { max-width: 1280px; }
+  .landing .painting { width: min(100%, 760px, calc((100vh - 240px) * 1.333)); min-width: 520px; }
+  .landing .canvas { aspect-ratio: 4 / 3; }
+  .landing .tala { left: 82.5%; top: 21%; width: 24%; }
+  .landing .drums { left: 21%; width: 58%; bottom: 4%; }
+  .landing .bol, .landing .hit { font-size: 11cqw; }
+  .landing .lotus { display: none; }
+}
+
 /* Sections */
 
 .landing .band {
@@ -629,7 +678,8 @@ html.landing body {
 .landing .reel video {
   width: 100%;
   aspect-ratio: 9 / 16;
-  object-fit: cover;
+  /* Clips can be tall or landscape; neither is cropped. */
+  object-fit: contain;
   background: #000;
 }
 .landing .reel-skeleton {

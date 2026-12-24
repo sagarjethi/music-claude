@@ -53,7 +53,7 @@ See [docs/](docs/README.md) for the spec, plan and progress.
 
 ## Build and run
 
-Requires Node.js 20+.
+Requires Node.js 22+.
 
 ```bash
 npm install          # also downloads MediaPipe models into public/mediapipe/

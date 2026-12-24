@@ -194,6 +194,10 @@ html.landing body {
   align-items: center;
   gap: clamp(14px, 3vw, 28px);
 }
+/* No room beside the button on a phone; the footer has the same link. */
+@media (max-width: 480px) {
+  .landing .nav-wide { display: none; }
+}
 .landing .brand {
   display: inline-flex;
   align-items: baseline;

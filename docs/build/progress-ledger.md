@@ -116,3 +116,7 @@ Drum skins: src/demo/membrane.ts draws the vibration modes of a round skin (whol
 The Playwright config uses the Mac GPU and 2 workers; software WebGL with 4 workers overloaded the machine.
 Checks: 518 unit and browser tests, 37 e2e tests (8 screen sizes in tests/e2e/play-views.spec.ts), lint, types and build pass. The camera test uses a fake camera.
 Still open for /play: a real person on a real camera, Safari, iOS, and landscape clips submitted to the gallery.
+Security pass, 2026-12-24: vercel.json sends a Content-Security-Policy, nosniff, no framing, a referrer policy and a permissions policy (camera only for this site). The Vite dev server sends the same headers, and tests/e2e/security.spec.ts fails if a page breaks them.
+Upload tokens are only given to pages on this site, and API errors no longer return internal messages. @vercel/blob 3.0.1 clears the zod advisory and needs Node 22.
+Ruling: the site cannot be embedded in another site's iframe (frame-ancestors 'none') - it asks for the camera, so clickjacking matters - cost: no embeds.
+Still open before gallery storage is connected: uploads are anonymous, appear at once without review, and have no rate limit. The Origin check stops other websites, not scripts.

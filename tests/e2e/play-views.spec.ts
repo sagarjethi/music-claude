@@ -85,7 +85,7 @@ test("every key plays the stroke it is labelled with", async ({ page }) => {
 });
 
 test("the landing page tabla answers a tap, and nothing scrolls sideways", async ({ page }) => {
-  for (const width of [1920, 1280, 820, 390]) {
+  for (const width of [1920, 1280, 820, 390, 360]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/");
     await page.locator("[data-drum=dayan]").click();

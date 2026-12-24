@@ -1,4 +1,5 @@
 import "./landing.css";
+import { REPO_URL } from "../brand";
 import { paintBackdrop } from "../demo/backdrop";
 import { stageSpec } from "../demo/stageSpec";
 import { mountHeroDrums } from "./heroDrums";
@@ -85,6 +86,7 @@ const PAGE = `
   <a class="brand" href="/" aria-label="AirTaal home"><span class="brand-name">AirTaal</span><span class="brand-deva" lang="hi" aria-hidden="true">ताल</span></a>
   <nav aria-label="Primary">
     <a class="nav-link" href="/gallery">Gallery</a>
+    <a class="nav-link nav-wide" href="${REPO_URL}" target="_blank" rel="noopener">GitHub</a>
     <a class="btn btn-small" href="/play">Play now</a>
   </nav>
 </header>
@@ -234,6 +236,7 @@ const PAGE = `
       <a href="/play">Play</a>
       <a href="/gallery">Gallery</a>
       <a href="/credits.html">Sound credits</a>
+      <a href="${REPO_URL}" target="_blank" rel="noopener">GitHub</a>
     </nav>
   </div>
 </footer>`;

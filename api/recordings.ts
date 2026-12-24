@@ -44,7 +44,7 @@ export async function GET(): Promise<Response> {
 
     return json({ recordings: entries }, 200, "public, s-maxage=30, stale-while-revalidate=60");
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Could not list recordings.";
-    return json({ error: "list_failed", message }, 500, "no-store");
+    console.error("list failed", err);
+    return json({ error: "list_failed", message: "Could not list recordings." }, 500, "no-store");
   }
 }

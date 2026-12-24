@@ -88,6 +88,18 @@ export function parseEntry(raw: unknown): RecordingEntry | null {
   return { id, videoUrl, createdAt: new Date(created).toISOString(), ...sanitizeMeta(obj) };
 }
 
+/** True when a browser sent the request from a page on this same site. */
+export function isSameOrigin(headers: Headers): boolean {
+  const host = headers.get("x-forwarded-host") ?? headers.get("host");
+  const origin = headers.get("origin");
+  if (!host || !origin) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
 /** Only https URLs served by Vercel Blob are accepted as video sources. */
 export function isBlobUrl(url: string): boolean {
   try {

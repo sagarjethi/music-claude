@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 
@@ -18,8 +19,16 @@ function cleanUrls(): Plugin {
   };
 }
 
+/** Dev and preview send the security headers of vercel.json, so a page the policy breaks fails here first. */
+function securityHeaders(): Record<string, string> {
+  const { headers } = JSON.parse(readFileSync(resolve(root, "vercel.json"), "utf8")) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
+  const all = headers.find((h) => h.source === "/(.*)");
+  return Object.fromEntries((all?.headers ?? []).map((h) => [h.key, h.value]));
+}
+
 export default defineConfig({
-  server: { port: 5173 },
+  server: { port: 5173, headers: securityHeaders() },
+  preview: { headers: securityHeaders() },
   plugins: [cleanUrls()],
   build: {
     target: "es2022",

@@ -7,6 +7,7 @@ import {
   RECORDINGS_PREFIX,
   VIDEO_PATHNAME,
   idFromPathname,
+  isSameOrigin,
   sanitizeMeta,
   type RecordingEntry,
 } from "./_meta.js";
@@ -28,6 +29,11 @@ export async function POST(request: Request): Promise<Response> {
     body = (await request.json()) as HandleUploadBody;
   } catch {
     return json({ error: "bad_request", message: "Invalid JSON body." }, 400);
+  }
+
+  // Only our own pages may ask for an upload token. The storage callback has no Origin; its signature is checked instead.
+  if (body?.type === "blob.generate-client-token" && !isSameOrigin(request.headers)) {
+    return json({ error: "forbidden", message: "Uploads are only accepted from this site." }, 403);
   }
 
   try {
@@ -71,7 +77,7 @@ export async function POST(request: Request): Promise<Response> {
     });
     return json(result);
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Upload failed.";
-    return json({ error: "upload_rejected", message }, 400);
+    console.error("upload rejected", err);
+    return json({ error: "upload_rejected", message: "The upload was rejected." }, 400);
   }
 }

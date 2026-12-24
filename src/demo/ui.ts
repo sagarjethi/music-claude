@@ -15,6 +15,7 @@
  * Shortcuts are ignored while typing in a field, while the start screen is open and while any other
  * dialog (the record sheet) is open.
  */
+import { REPO_URL } from "../brand";
 import "./ui.css";
 
 export type StartMode = "camera" | "touch";
@@ -145,7 +146,7 @@ export function createUi(root: HTMLElement, handlers: UiHandlers, opts: UiOption
           <p class="atui-start__error" role="alert" hidden></p>
           <p class="atui-start__privacy">Your browser will ask for the camera. The picture stays on your device: nothing is uploaded unless you choose to submit a clip.</p>
         </div>
-        <nav class="atui-start__nav" aria-label="AirTaal"><a href="/">Home</a><a href="/gallery">Gallery</a><a href="/credits.html">Sound credits</a></nav>
+        <nav class="atui-start__nav" aria-label="AirTaal"><a href="/">Home</a><a href="/gallery">Gallery</a><a href="/credits.html">Sound credits</a><a href="${REPO_URL}" target="_blank" rel="noopener">GitHub</a></nav>
       </div>`;
     const btns = [...el.querySelectorAll<HTMLButtonElement>("[data-start]")];
     const idle = new Map(btns.map((b) => [b, b.textContent ?? ""]));

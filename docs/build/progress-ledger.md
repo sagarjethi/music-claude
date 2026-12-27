@@ -119,4 +119,7 @@ Still open for /play: a real person on a real camera, Safari, iOS, and landscape
 Security pass, 2026-12-24: vercel.json sends a Content-Security-Policy, nosniff, no framing, a referrer policy and a permissions policy (camera only for this site). The Vite dev server sends the same headers, and tests/e2e/security.spec.ts fails if a page breaks them.
 Upload tokens are only given to pages on this site, and API errors no longer return internal messages. @vercel/blob 3.0.1 clears the zod advisory and needs Node 22.
 Ruling: the site cannot be embedded in another site's iframe (frame-ancestors 'none') - it asks for the camera, so clickjacking matters - cost: no embeds.
-Still open before gallery storage is connected: uploads are anonymous, appear at once without review, and have no rate limit. The Origin check stops other websites, not scripts.
+Gallery approval, 2026-12-25: submitted clips go to a private Blob store and wait in pending/ until approved at /review (api/review.ts, src/gallery/review.ts). Videos are only linked through signed links that last 6 hours.
+Ruling: the gallery stays closed (503) until BLOB_STORE_ID, BLOB_WEBHOOK_PUBLIC_KEY and GALLERY_ADMIN_PASSWORD (16+ characters) are set - a gallery nobody can review must not take uploads - cost: one more setting; steps are in README.md.
+Ruling: uploads stop at 50 unreviewed videos - uploads need no account, so this bounds what a script can store - cost: a flood blocks real submissions until the queue is cleared.
+Still open: a real upload, approval and playback against a real private store, which only exists once Sagar creates it.

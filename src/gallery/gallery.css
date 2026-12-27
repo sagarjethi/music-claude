@@ -13,7 +13,7 @@
 html, body {
   margin: 0;
   min-height: 100%;
-  background: radial-gradient(ellipse at top, var(--indigo) 0%, var(--ink) 70%) fixed;
+  background: var(--ink) radial-gradient(ellipse at top, var(--indigo) 0%, var(--ink) 70%) fixed;
   color: var(--cream);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -139,3 +139,39 @@ main { padding: 24px clamp(16px, 4vw, 40px) 64px; max-width: 1400px; margin: 0 a
 .sub .template { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; text-transform: capitalize; }
 .sub time { flex-shrink: 0; white-space: nowrap; }
 .dot::before { content: "\00b7"; margin-right: 8px; }
+
+/* Review page */
+
+.signin { display: grid; gap: 10px; width: min(360px, 100%); margin: 12vh auto 0; }
+.signin input {
+  padding: 12px 14px;
+  border: 1px solid var(--gold);
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--cream);
+  font: inherit;
+}
+.act {
+  flex: 1;
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1px solid var(--gold);
+  border-radius: 999px;
+  background: none;
+  color: var(--cream);
+  font: 600 15px system-ui, sans-serif;
+  cursor: pointer;
+}
+.act-main { background: var(--gold); color: var(--ink); }
+.act:disabled { opacity: 0.5; cursor: default; }
+.act:focus-visible, .signin input:focus-visible { outline: 2px solid var(--cream); outline-offset: 2px; }
+.error { margin: 0; font-size: 14px; color: #ff9d8a; }
+.card .error { padding: 0 12px 12px; }
+.error:empty { display: none; }
+.shelf + .shelf { margin-top: 48px; }
+.shelf h2 { margin: 0 0 16px; font-family: Georgia, "Times New Roman", serif; font-size: 22px; }
+.shelf .card h2 { margin: 0; }
+.empty { color: var(--muted); }
+.grid-review { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); align-items: start; }
+.grid-review .card video { aspect-ratio: 4 / 3; }
+.actions { display: flex; gap: 8px; margin-top: auto; padding: 0 12px 12px; }

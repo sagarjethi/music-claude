@@ -9,7 +9,7 @@ export const ALLOWED_CONTENT_TYPES = ["video/mp4", "video/webm"];
 export const RECORDINGS_PREFIX = "recordings/";
 
 /** Video pathnames a client may request: recordings/<safe-name>.<mp4|webm>. */
-export const VIDEO_PATHNAME = /^recordings\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,80}\.(mp4|webm)$/;
+export const VIDEO_PATHNAME = /^recordings\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,110}\.(mp4|webm)$/;
 
 export type RecordingMode = "jam" | "playalong";
 
@@ -76,16 +76,25 @@ export function idFromPathname(pathname: string): string {
   return (dot > 0 ? base.slice(0, dot) : base).replace(/[^A-Za-z0-9_-]/g, "");
 }
 
-/** Validate a sidecar JSON read back from storage; returns null if it is not trustworthy. */
-export function parseEntry(raw: unknown): RecordingEntry | null {
+/** What is stored about a clip. It holds where the video is, never a link to it. */
+export interface ClipRecord extends CleanMeta {
+  id: string;
+  pathname: string;
+  createdAt: string;
+}
+
+export const CLIP_ID = /^[A-Za-z0-9_-]{1,120}$/;
+
+/** Validate a stored record; returns null if it is not trustworthy. */
+export function parseRecord(raw: unknown): ClipRecord | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
-  const id = typeof obj.id === "string" ? obj.id.replace(/[^A-Za-z0-9_-]/g, "") : "";
-  const videoUrl = typeof obj.videoUrl === "string" ? obj.videoUrl : "";
-  if (!id || !isBlobUrl(videoUrl)) return null;
+  const { id, pathname } = obj;
+  if (typeof id !== "string" || !CLIP_ID.test(id)) return null;
+  if (typeof pathname !== "string" || !VIDEO_PATHNAME.test(pathname)) return null;
   const created = typeof obj.createdAt === "string" ? Date.parse(obj.createdAt) : NaN;
   if (!Number.isFinite(created)) return null;
-  return { id, videoUrl, createdAt: new Date(created).toISOString(), ...sanitizeMeta(obj) };
+  return { id, pathname, createdAt: new Date(created).toISOString(), ...sanitizeMeta(obj) };
 }
 
 /** True when a browser sent the request from a page on this same site. */
@@ -95,16 +104,6 @@ export function isSameOrigin(headers: Headers): boolean {
   if (!host || !origin) return false;
   try {
     return new URL(origin).host === host;
-  } catch {
-    return false;
-  }
-}
-
-/** Only https URLs served by Vercel Blob are accepted as video sources. */
-export function isBlobUrl(url: string): boolean {
-  try {
-    const u = new URL(url);
-    return u.protocol === "https:" && u.hostname.endsWith(".blob.vercel-storage.com");
   } catch {
     return false;
   }

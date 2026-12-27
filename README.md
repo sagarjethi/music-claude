@@ -8,9 +8,10 @@ Every hit lands on the beat and in key, so it sounds good even if you have never
 The stage fills whatever screen you have, from a phone to an ultrawide monitor.
 One tap records it, full screen or as a vertical 9:16 reel for Instagram, TikTok and X.
 
-No install, no account, no upload.
+No install and no account.
 Open the link, allow the camera, and you are jamming within 5 seconds.
 Everything runs in your browser, and your camera feed never leaves your device.
+A clip is uploaded only if you submit it to the gallery, and it stays private until it is approved.
 
 ## Why it exists
 
@@ -63,3 +64,15 @@ npm test             # unit + browser tests
 npm run lint
 npm run build        # production build in dist/
 ```
+
+## The gallery
+
+Submitted clips go to a private store, and nobody can watch one until it is approved at `/review`.
+The gallery stays closed until these are set up in Vercel:
+
+1. In the project's **Storage** tab, create a **Blob** store with access set to **Private** and connect it to the project.
+   Check that the project now has `BLOB_STORE_ID` and `BLOB_WEBHOOK_PUBLIC_KEY`.
+2. Add an environment variable `GALLERY_ADMIN_PASSWORD` with a password of 16 characters or more.
+3. Redeploy, open `/review`, and sign in with that password to approve or delete clips.
+
+Uploads stop while 50 clips are waiting for review.

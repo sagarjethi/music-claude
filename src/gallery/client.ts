@@ -1,4 +1,4 @@
-import { upload } from "@vercel/blob/client";
+import { uploadPresigned } from "@vercel/blob/client";
 import type { RecordingEntry } from "../../api/_meta.js";
 
 export type { RecordingEntry };
@@ -28,16 +28,16 @@ function baseType(blob: Blob): string {
   return extensionFor(blob) === "mp4" ? "video/mp4" : "video/webm";
 }
 
-/** Upload a recorded clip to the public gallery. Resolves with the public video URL. */
+/** Send a recorded clip for review. It joins the public gallery once it is approved. */
 export async function submitRecording(
   blob: Blob,
   meta: RecordingMeta,
   onProgress?: (pct: number) => void,
-): Promise<{ url: string }> {
+): Promise<void> {
   const ext = extensionFor(blob);
   try {
-    const result = await upload(`recordings/airtaal.${ext}`, blob, {
-      access: "public",
+    await uploadPresigned(`recordings/airtaal.${ext}`, blob, {
+      access: "private",
       handleUploadUrl: "/api/upload",
       contentType: baseType(blob),
       clientPayload: JSON.stringify(meta),
@@ -45,10 +45,9 @@ export async function submitRecording(
       onUploadProgress: onProgress ? (e) => onProgress(Math.round(e.percentage)) : undefined,
     });
     onProgress?.(100);
-    return { url: result.url };
   } catch (err) {
     if (await storageMissing()) throw new GalleryUnavailableError();
-    throw err;
+    throw new Error("The clip did not go through. Try again later, or download it.", { cause: err });
   }
 }
 

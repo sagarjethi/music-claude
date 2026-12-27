@@ -7,7 +7,7 @@ export interface ClipMeta {
   accuracy?: number;
 }
 
-export type Submit = (blob: Blob, meta: ClipMeta & { title: string }, onProgress: (pct: number) => void) => Promise<{ url: string }>;
+export type Submit = (blob: Blob, meta: ClipMeta & { title: string }, onProgress: (pct: number) => void) => Promise<void>;
 
 /** On a wide screen the clip sits beside its actions, and a landscape clip gets the room it needs. */
 const SHEET_CSS = `
@@ -49,7 +49,7 @@ export function showRecordSheet(blob: Blob, meta: ClipMeta, submit: Submit | nul
         <input id="at-clip-title" name="title" maxlength="60" value="${meta.mode === "playalong" ? "My Play-along run" : "My AirTaal jam"}" style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:12px;border:1px solid ${GOLD};background:#0B0618;color:${CREAM};font-size:16px">
         <label style="display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:14px;line-height:1.4">
           <input type="checkbox" name="consent" style="margin-top:3px;accent-color:${GOLD}">
-          <span>I agree that this video, including my face and the audio, will be uploaded and shown publicly in the AirTaal gallery.</span>
+          <span>I agree that this video, including my face and the audio, will be uploaded, checked by the AirTaal team, and shown publicly in the gallery if approved.</span>
         </label>
         <button type="submit" class="at-btn" disabled style="background:${GOLD};color:${INK}">Submit to gallery</button>
         <p data-status role="status" style="min-height:1.2em;font-size:14px;margin:10px 0 0"></p>
@@ -80,10 +80,10 @@ export function showRecordSheet(blob: Blob, meta: ClipMeta, submit: Submit | nul
     status.textContent = "Uploading...";
     try {
       await submit(blob, { ...meta, title }, (pct) => { status.textContent = `Uploading... ${Math.round(pct)}%`; });
-      status.innerHTML = `Submitted. <a href="/gallery" style="color:${GOLD}">See it in the gallery</a>`;
+      status.textContent = "Sent for review. It will appear in the gallery once it is approved.";
     } catch (err) {
       btn.disabled = false;
-      status.textContent = `Upload failed: ${(err as Error).message}`;
+      status.textContent = (err as Error).message;
     }
   };
 }

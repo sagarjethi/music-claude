@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { VIDEO_PATHNAME, cleanText, idFromPathname, isBlobUrl, parseEntry, sanitizeMeta } from "../../api/_meta";
+import { VIDEO_PATHNAME, cleanText, idFromPathname, parseRecord, sanitizeMeta } from "../../api/_meta";
 
 describe("sanitizeMeta", () => {
   it("keeps clean metadata as is", () => {
@@ -70,32 +70,12 @@ describe("pathnames and entries", () => {
     expect(idFromPathname("recordings/airtaal-Ab12xY.mp4")).toBe("airtaal-Ab12xY");
   });
 
-  it("only trusts Vercel Blob video URLs", () => {
-    expect(isBlobUrl("https://abc.public.blob.vercel-storage.com/recordings/a.mp4")).toBe(true);
-    expect(isBlobUrl("javascript:alert(1)")).toBe(false);
-    expect(isBlobUrl("https://evil.example/a.mp4")).toBe(false);
-    expect(isBlobUrl("http://abc.public.blob.vercel-storage.com/a.mp4")).toBe(false);
-  });
-
-  it("parses and re-sanitizes stored sidecars", () => {
-    const entry = parseEntry({
-      id: "airtaal-1",
-      videoUrl: "https://abc.public.blob.vercel-storage.com/recordings/airtaal-1.mp4",
-      createdAt: "2026-12-01T10:00:00.000Z",
-      title: "<b>Hi</b>",
-      mode: "jam",
-      template: "teental",
-    });
-    expect(entry).toEqual({
-      id: "airtaal-1",
-      videoUrl: "https://abc.public.blob.vercel-storage.com/recordings/airtaal-1.mp4",
-      createdAt: "2026-12-01T10:00:00.000Z",
-      title: "Hi",
-      mode: "jam",
-      template: "teental",
-    });
-    expect(parseEntry({ id: "x", videoUrl: "https://evil.example/a.mp4", createdAt: "2026-12-01" })).toBeNull();
-    expect(parseEntry({ id: "x", videoUrl: "https://a.public.blob.vercel-storage.com/a.mp4", createdAt: "nope" })).toBeNull();
-    expect(parseEntry("str")).toBeNull();
+  it("only trusts stored records that point at a clip", () => {
+    const stored = { id: "airtaal-1", pathname: "recordings/airtaal-1.mp4", createdAt: "2026-12-01T10:00:00.000Z", mode: "jam", template: "teental" };
+    expect(parseRecord({ ...stored, title: "<b>Hi</b>", extra: 1 })).toEqual({ ...stored, title: "Hi" });
+    expect(parseRecord({ ...stored, pathname: "approved/x.json" })).toBeNull();
+    expect(parseRecord({ ...stored, id: "../x" })).toBeNull();
+    expect(parseRecord({ ...stored, createdAt: "nope" })).toBeNull();
+    expect(parseRecord("str")).toBeNull();
   });
 });
